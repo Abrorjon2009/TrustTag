@@ -7,31 +7,37 @@ import { api } from '../api/client';
 import { LedgerEntry, Wallet } from '../types';
 import { formatPrice } from '../utils/formatters';
 import { PaymentModal } from './PaymentModal';
+import { WebModalFrame } from './WebModalFrame';
 
 interface WalletModalProps {
   visible: boolean;
   onClose: () => void;
+  onRequireAuth?: () => void;
 }
 
-export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose }) => {
-  const { currentUser } = useAuth();
+export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose, onRequireAuth }) => {
+  const { currentUser, refreshCurrentUser } = useAuth();
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [transactions, setTransactions] = useState<LedgerEntry[]>([]);
   const [buyerLocked, setBuyerLocked] = useState(0);
   const [sellerIncoming, setSellerIncoming] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
 
   // Top-up & Withdraw modal state
   const [topupAmount, setTopupAmount] = useState('100000');
   const [withdrawAmount, setWithdrawAmount] = useState('50000');
-  const [bankCard, setBankCard] = useState('8600 4589 1204 7782');
+  const [bankCard, setBankCard] = useState('');
   const [showTopupDialog, setShowTopupDialog] = useState(false);
   const [showWithdrawDialog, setShowWithdrawDialog] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
   const loadWallet = async () => {
-    if (!currentUser) return;
+    if (!currentUser) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
     try {
       const data = await api.getWallet(currentUser.id);
       setWallet(data.wallet);
@@ -46,19 +52,35 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose }) =>
   };
 
   useEffect(() => {
-    if (visible && currentUser) {
-      loadWallet();
+    if (visible) {
+      if (currentUser) {
+        loadWallet();
+      } else {
+        setIsLoading(false);
+      }
     }
-  }, [visible, currentUser]);
+  }, [visible, currentUser?.id]);
 
   const handleWithdrawBank = async () => {
     if (!currentUser || !withdrawAmount) return;
+    const amt = parseFloat(withdrawAmount.replace(/[^\d.]/g, ''));
+    const cardDigits = bankCard.replace(/\D/g, '');
+    if (isNaN(amt) || amt <= 0) {
+      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri summani kiriting.');
+      return;
+    }
+    if (cardDigits.length !== 16) {
+      Alert.alert('Xatolik', 'Iltimos, 16 xonali Uzcard/Humo karta raqamini kiriting.');
+      return;
+    }
     setIsProcessing(true);
     try {
-      await api.withdrawBank(currentUser.id, parseFloat(withdrawAmount), bankCard);
-      Alert.alert('Muvaffaqiyatli', `${formatPrice(parseFloat(withdrawAmount))} bank kartangizga (${bankCard}) muvaffaqiyatli o'tkazildi!`);
+      await api.withdrawBank(currentUser.id, amt, cardDigits);
+      Alert.alert('Muvaffaqiyatli', `${formatPrice(amt)} bank kartangizga (**** ${cardDigits.slice(-4)}) muvaffaqiyatli o'tkazildi!`);
       setShowWithdrawDialog(false);
+      setBankCard('');
       loadWallet();
+      refreshCurrentUser();
     } catch (err: any) {
       Alert.alert('Chiqarishda xatolik', err.message || 'Xatolik yuz berdi');
     } finally {
@@ -70,17 +92,37 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose }) =>
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <WebModalFrame>
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Central Account & Wallet</Text>
+          <Text style={styles.headerTitle}>Markaziy Hamyon & Balans</Text>
           <View style={{ width: 32 }} />
         </View>
 
-        {isLoading ? (
+        {!currentUser ? (
+          <View style={styles.loaderCenter}>
+            <Ionicons name="wallet-outline" size={52} color={THEME.colors.textMuted} />
+            <Text style={{ fontSize: 16, fontWeight: '800', color: THEME.colors.textPrimary, marginTop: 12 }}>
+              Hamyondan foydalanish uchun kiring
+            </Text>
+            <Text style={{ fontSize: 12, color: THEME.colors.textSecondary, textAlign: 'center', marginTop: 6, paddingHorizontal: 30 }}>
+              Balansingiz, xavfsiz hold mablag'laringiz va o'tkazmalar tarixini ko'rish uchun tizimga kiring.
+            </Text>
+            <TouchableOpacity
+              style={{ marginTop: 18, backgroundColor: THEME.colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 }}
+              onPress={() => {
+                onClose();
+                onRequireAuth?.();
+              }}
+            >
+              <Text style={{ color: '#FFF', fontWeight: '800', fontSize: 14 }}>Tizimga Kirish</Text>
+            </TouchableOpacity>
+          </View>
+        ) : isLoading ? (
           <View style={styles.loaderCenter}>
             <ActivityIndicator size="large" color={THEME.colors.primary} />
           </View>
@@ -238,6 +280,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose }) =>
                 <TouchableOpacity
                   style={styles.dialogActionBtn}
                   onPress={() => {
+                    const amt = parseFloat(topupAmount.replace(/[^\d.]/g, ''));
+                    if (isNaN(amt) || amt <= 0) {
+                      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri summani kiriting.');
+                      return;
+                    }
                     setShowTopupDialog(false);
                     setShowPaymentModal(true);
                   }}
@@ -252,10 +299,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose }) =>
         {/* Real Uzbekistan Payment Sheet */}
         <PaymentModal
           visible={showPaymentModal}
-          amount={parseFloat(topupAmount) || 100000}
+          amount={parseFloat(topupAmount.replace(/[^\d.]/g, '')) || 100000}
           onClose={() => setShowPaymentModal(false)}
           onPaymentSuccess={() => {
             loadWallet();
+            refreshCurrentUser();
           }}
         />
 
@@ -299,6 +347,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose }) =>
           </View>
         </Modal>
       </View>
+      </WebModalFrame>
     </Modal>
   );
 };

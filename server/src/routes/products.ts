@@ -1,8 +1,17 @@
 import { Router } from 'express';
 import { prisma } from '../db';
-import { optionalAuth, AuthRequest } from '../middleware/auth';
+import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
+
+function safeJsonParse(raw: string | null | undefined, fallback: any = []) {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
 
 // GET /api/products - Search & filter with Smart Location matching
 router.get('/', async (req, res) => {
@@ -33,7 +42,19 @@ router.get('/', async (req, res) => {
     }
 
     if (category && typeof category === 'string' && category !== 'All') {
-      where.category = category;
+      if (category === 'Phones & Tablets') {
+        where.AND = [
+          ...(where.AND || []),
+          { OR: [{ category: 'Phones & Tablets' }, { subcategory: 'Phones & Tablets' }] },
+        ];
+      } else if (category === 'Online Only') {
+        where.AND = [
+          ...(where.AND || []),
+          { OR: [{ category: 'Online Only' }, { productType: 'ONLINE' }] },
+        ];
+      } else {
+        where.category = category;
+      }
     }
 
     if (productType && typeof productType === 'string' && productType !== 'ALL') {
@@ -126,8 +147,8 @@ router.get('/', async (req, res) => {
     // Format products for client consumption (parse image arrays and delivery methods)
     const formatted = filtered.map((p) => ({
       ...p,
-      images: JSON.parse(p.images || '[]'),
-      deliveryMethods: JSON.parse(p.deliveryMethods || '[]'),
+      images: safeJsonParse(p.images, []),
+      deliveryMethods: safeJsonParse(p.deliveryMethods, []),
     }));
 
     res.json(formatted);
@@ -195,10 +216,9 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST /api/products - Create new product listing
-router.post('/', async (req, res) => {
+router.post('/', requireAuth, async (req: AuthRequest, res) => {
   try {
     const {
-      sellerId,
       title,
       description,
       category,
@@ -219,20 +239,22 @@ router.post('/', async (req, res) => {
       customReach, // array of { regionId, districtId, cityId, isEntireRegion, isEntireDistrict }
     } = req.body;
 
-    if (!sellerId || !title || !description || !category || price === undefined) {
-      return res.status(400).json({ error: 'Missing required listing fields' });
+    const sellerId = req.userId!;
+    const numericPrice = parseFloat(price);
+    if (!title?.trim() || !description?.trim() || !category || isNaN(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({ error: 'Missing or invalid required listing fields' });
     }
 
     const created = await prisma.product.create({
       data: {
         sellerId,
-        title,
-        description,
+        title: title.trim(),
+        description: description.trim(),
         category,
         subcategory: subcategory || 'General',
         productType: productType || 'PHYSICAL',
         condition: productType === 'ONLINE' ? null : (condition || 'USED_GOOD'),
-        price: parseFloat(price),
+        price: numericPrice,
         pricingType: pricingType || 'FIXED',
         showPhone: Boolean(showPhone),
         showEmail: Boolean(showEmail),
@@ -264,8 +286,8 @@ router.post('/', async (req, res) => {
 
     res.status(201).json({
       ...created,
-      images: JSON.parse(created.images),
-      deliveryMethods: JSON.parse(created.deliveryMethods),
+      images: safeJsonParse(created.images, []),
+      deliveryMethods: safeJsonParse(created.deliveryMethods, []),
     });
   } catch (error) {
     console.error('Error creating product:', error);
@@ -273,23 +295,28 @@ router.post('/', async (req, res) => {
   }
 });
 
-// GET /api/products/seller/:sellerId - Get all listings by a specific seller
+// GET /api/products/seller/:sellerId - Get all non-archived listings by a specific seller
 router.get('/seller/:sellerId', async (req, res) => {
   try {
     const products = await prisma.product.findMany({
-      where: { sellerId: req.params.sellerId },
+      where: {
+        sellerId: req.params.sellerId,
+        status: { not: 'ARCHIVED' },
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         itemRegion: true,
+        itemDistrict: true,
         itemCity: true,
+        deliveryReach: true,
       },
     });
 
     res.json(
       products.map((p) => ({
         ...p,
-        images: JSON.parse(p.images || '[]'),
-        deliveryMethods: JSON.parse(p.deliveryMethods || '[]'),
+        images: safeJsonParse(p.images, []),
+        deliveryMethods: safeJsonParse(p.deliveryMethods, []),
       }))
     );
   } catch (error) {
@@ -298,47 +325,96 @@ router.get('/seller/:sellerId', async (req, res) => {
 });
 
 // PUT /api/products/:id - Update product listing details
-router.put('/:id', optionalAuth, async (req: AuthRequest, res) => {
+router.put('/:id', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { id } = req.params;
     const existing = await prisma.product.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Product not found' });
 
-    if (req.userId && existing.sellerId !== req.userId) {
+    if (existing.sellerId !== req.userId && !req.user?.isAdmin) {
       return res.status(403).json({ error: 'Unauthorized to edit this listing' });
     }
 
     const {
       title,
       description,
+      category,
+      subcategory,
+      productType,
       price,
       condition,
       pricingType,
       showPhone,
       showEmail,
+      itemRegionId,
+      itemDistrictId,
+      itemCityId,
+      deliveryScope,
+      deliveryPayer,
+      deliveryMethods,
       images,
       status,
+      customReach,
     } = req.body;
 
-    const updated = await prisma.product.update({
-      where: { id },
-      data: {
-        ...(title && { title: title.trim() }),
-        ...(description && { description: description.trim() }),
-        ...(price !== undefined && { price: parseFloat(price) }),
-        ...(condition && { condition }),
-        ...(pricingType && { pricingType }),
-        ...(showPhone !== undefined && { showPhone: Boolean(showPhone) }),
-        ...(showEmail !== undefined && { showEmail: Boolean(showEmail) }),
-        ...(images && { images: JSON.stringify(images) }),
-        ...(status && { status }),
-      },
+    const effectiveType = productType || existing.productType;
+    const effectiveScope = effectiveType === 'ONLINE' ? 'ONLINE_ONLY' : (deliveryScope || existing.deliveryScope);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (effectiveType === 'PHYSICAL' && effectiveScope === 'CUSTOM' && Array.isArray(customReach)) {
+        await tx.productDeliveryReach.deleteMany({ where: { productId: id } });
+        await tx.productDeliveryReach.createMany({
+          data: customReach.map((r: any) => ({
+            productId: id,
+            regionId: r.regionId ? parseInt(r.regionId, 10) : null,
+            districtId: r.districtId ? parseInt(r.districtId, 10) : null,
+            cityId: r.cityId ? parseInt(r.cityId, 10) : null,
+            isEntireRegion: Boolean(r.isEntireRegion),
+            isEntireDistrict: Boolean(r.isEntireDistrict),
+          })),
+        });
+      }
+
+      return tx.product.update({
+        where: { id },
+        data: {
+          ...(title && { title: title.trim() }),
+          ...(description && { description: description.trim() }),
+          ...(category && { category }),
+          ...(subcategory && { subcategory }),
+          ...(productType && { productType }),
+          ...(price !== undefined && !isNaN(parseFloat(price)) && { price: parseFloat(price) }),
+          ...(effectiveType === 'ONLINE' ? { condition: null } : condition ? { condition } : {}),
+          ...(pricingType && { pricingType }),
+          ...(showPhone !== undefined && { showPhone: Boolean(showPhone) }),
+          ...(showEmail !== undefined && { showEmail: Boolean(showEmail) }),
+          ...(effectiveType === 'ONLINE'
+            ? { itemRegionId: null, itemDistrictId: null, itemCityId: null }
+            : {
+                ...(itemRegionId !== undefined && { itemRegionId: itemRegionId ? parseInt(itemRegionId, 10) : null }),
+                ...(itemDistrictId !== undefined && { itemDistrictId: itemDistrictId ? parseInt(itemDistrictId, 10) : null }),
+                ...(itemCityId !== undefined && { itemCityId: itemCityId ? parseInt(itemCityId, 10) : null }),
+              }),
+          deliveryScope: effectiveScope,
+          ...(deliveryPayer && { deliveryPayer }),
+          ...(Array.isArray(deliveryMethods) && { deliveryMethods: JSON.stringify(deliveryMethods) }),
+          ...(Array.isArray(images) && { images: JSON.stringify(images) }),
+          ...(status && { status }),
+        },
+        include: {
+          seller: true,
+          itemRegion: true,
+          itemDistrict: true,
+          itemCity: true,
+          deliveryReach: true,
+        },
+      });
     });
 
     res.json({
       ...updated,
-      images: JSON.parse(updated.images || '[]'),
-      deliveryMethods: JSON.parse(updated.deliveryMethods || '[]'),
+      images: safeJsonParse(updated.images, []),
+      deliveryMethods: safeJsonParse(updated.deliveryMethods, []),
     });
   } catch (error) {
     console.error('Update product error:', error);
@@ -347,13 +423,13 @@ router.put('/:id', optionalAuth, async (req: AuthRequest, res) => {
 });
 
 // DELETE /api/products/:id - Delete or archive product listing
-router.delete('/:id', optionalAuth, async (req: AuthRequest, res) => {
+router.delete('/:id', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { id } = req.params;
     const existing = await prisma.product.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Product not found' });
 
-    if (req.userId && existing.sellerId !== req.userId) {
+    if (existing.sellerId !== req.userId && !req.user?.isAdmin) {
       return res.status(403).json({ error: 'Unauthorized to delete this listing' });
     }
 

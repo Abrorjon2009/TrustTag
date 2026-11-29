@@ -5,7 +5,10 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('🌱 Starting database seed...');
 
-  // 1. Clear existing data
+  // 1. Clear existing data (in FK-safe order)
+  await prisma.notification.deleteMany();
+  await prisma.favorite.deleteMany();
+  await prisma.otpVerification.deleteMany();
   await prisma.disputeEvidence.deleteMany();
   await prisma.dispute.deleteMany();
   await prisma.review.deleteMany();
@@ -50,7 +53,7 @@ async function main() {
       successfulBuysCount: 5,
       wallet: {
         create: {
-          availableBalance: 450.0,
+          availableBalance: 4500000.0,
           safeHoldBalance: 0.0,
           frozenBalance: 0.0,
         },
@@ -70,7 +73,7 @@ async function main() {
       successfulBuysCount: 14,
       wallet: {
         create: {
-          availableBalance: 1200.0,
+          availableBalance: 12000000.0,
           safeHoldBalance: 0.0,
           frozenBalance: 0.0,
         },
@@ -154,7 +157,7 @@ async function main() {
       subcategory: 'Phones & Tablets',
       productType: 'PHYSICAL',
       condition: 'LIKE_NEW',
-      price: 850.0,
+      price: 8500000.0,
       pricingType: 'NEGOTIABLE',
       showPhone: true,
       showEmail: false,
@@ -190,7 +193,7 @@ async function main() {
       subcategory: 'PC Games & Accounts',
       productType: 'ONLINE',
       condition: null,
-      price: 135.0,
+      price: 1350000.0,
       pricingType: 'FIXED',
       showPhone: false,
       showEmail: true,
@@ -215,7 +218,7 @@ async function main() {
       subcategory: 'Laptops',
       productType: 'PHYSICAL',
       condition: 'BRAND_NEW',
-      price: 1150.0,
+      price: 11500000.0,
       pricingType: 'NEGOTIABLE',
       showPhone: true,
       showEmail: true,
@@ -243,7 +246,7 @@ async function main() {
       subcategory: 'Gaming Consoles',
       productType: 'PHYSICAL',
       condition: 'USED_GOOD',
-      price: 490.0,
+      price: 4900000.0,
       pricingType: 'TRADE_SWAP',
       showPhone: true,
       showEmail: false,

@@ -1,14 +1,35 @@
 import { Router } from 'express';
 import { prisma } from '../db';
+import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
-// GET /api/users - List available demo users
+// GET /api/users - List available demo users (safe public fields only)
 router.get('/', async (req, res) => {
   try {
     const users = await prisma.user.findMany({
-      where: { id: { not: '00000000-0000-0000-0000-000000000000' } },
-      include: { wallet: true },
+      where: {
+        id: { not: '00000000-0000-0000-0000-000000000000' },
+        isBanned: false,
+      },
+      select: {
+        id: true,
+        phoneNumber: true,
+        email: true,
+        fullName: true,
+        avatarUrl: true,
+        isPhoneVerified: true,
+        isEmailVerified: true,
+        isAdmin: true,
+        isBanned: true,
+        authProvider: true,
+        telegramUsername: true,
+        successfulSalesCount: true,
+        successfulBuysCount: true,
+        unresolvedReportsCount: true,
+        preferredLang: true,
+        wallet: true,
+      },
       orderBy: { createdAt: 'asc' },
     });
     res.json(users);
@@ -23,8 +44,19 @@ router.get('/:id', async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.params.id },
-      include: {
-        wallet: true,
+      select: {
+        id: true,
+        fullName: true,
+        avatarUrl: true,
+        isPhoneVerified: true,
+        isEmailVerified: true,
+        isAdmin: true,
+        isBanned: true,
+        successfulSalesCount: true,
+        successfulBuysCount: true,
+        unresolvedReportsCount: true,
+        preferredLang: true,
+        createdAt: true,
         reviewsReceived: {
           include: {
             author: { select: { id: true, fullName: true, avatarUrl: true } },
@@ -33,7 +65,20 @@ router.get('/:id', async (req, res) => {
         },
         productsListed: {
           where: { status: 'AVAILABLE' },
-          take: 10,
+          include: {
+            seller: {
+              select: {
+                id: true,
+                fullName: true,
+                avatarUrl: true,
+                isPhoneVerified: true,
+                successfulSalesCount: true,
+              },
+            },
+            itemRegion: true,
+            itemCity: true,
+          },
+          take: 20,
         },
       },
     });
@@ -51,6 +96,7 @@ router.get('/:id', async (req, res) => {
       productsListed: user.productsListed.map((p) => ({
         ...p,
         images: JSON.parse(p.images || '[]'),
+        deliveryMethods: JSON.parse(p.deliveryMethods || '[]'),
       })),
     });
   } catch (error) {
@@ -60,11 +106,12 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST /api/users/review - Submit verified trade review
-router.post('/review', async (req, res) => {
+router.post('/review', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { tradeSessionId, authorId, targetUserId, rating, comment } = req.body;
+    const { tradeSessionId, targetUserId, rating, comment } = req.body;
+    const authorId = req.userId!;
 
-    if (!tradeSessionId || !authorId || !targetUserId || !rating) {
+    if (!tradeSessionId || !targetUserId || !rating) {
       return res.status(400).json({ error: 'Missing review parameters' });
     }
 
@@ -109,8 +156,11 @@ router.post('/review', async (req, res) => {
 });
 
 // GET /api/users/:id/favorites - Get user's saved/favorite products
-router.get('/:id/favorites', async (req, res) => {
+router.get('/:id/favorites', requireAuth, async (req: AuthRequest, res) => {
   try {
+    if (req.userId !== req.params.id && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
     const favorites = await prisma.favorite.findMany({
       where: { userId: req.params.id },
       include: {
@@ -147,10 +197,13 @@ router.get('/:id/favorites', async (req, res) => {
 });
 
 // POST /api/users/:id/favorites/toggle - Save or unsave a product
-router.post('/:id/favorites/toggle', async (req, res) => {
+router.post('/:id/favorites/toggle', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { productId } = req.body;
     const userId = req.params.id;
+    if (req.userId !== userId) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
 
     if (!productId) return res.status(400).json({ error: 'Missing productId' });
 
@@ -178,8 +231,11 @@ router.post('/:id/favorites/toggle', async (req, res) => {
 });
 
 // GET /api/users/:id/notifications - Get in-app notifications
-router.get('/:id/notifications', async (req, res) => {
+router.get('/:id/notifications', requireAuth, async (req: AuthRequest, res) => {
   try {
+    if (req.userId !== req.params.id && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
     const notifications = await prisma.notification.findMany({
       where: { userId: req.params.id },
       orderBy: { createdAt: 'desc' },
@@ -196,8 +252,11 @@ router.get('/:id/notifications', async (req, res) => {
 });
 
 // POST /api/users/:id/notifications/mark-read - Mark all or specific notification as read
-router.post('/:id/notifications/mark-read', async (req, res) => {
+router.post('/:id/notifications/mark-read', requireAuth, async (req: AuthRequest, res) => {
   try {
+    if (req.userId !== req.params.id) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
     const { notificationId } = req.body;
     if (notificationId) {
       await prisma.notification.update({

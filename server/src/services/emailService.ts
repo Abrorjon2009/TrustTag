@@ -5,6 +5,7 @@ interface SendOtpEmailOptions {
   code: string;
   fullName?: string;
   isNewUser?: boolean;
+  purpose?: 'SIGNUP' | 'RESET_PASSWORD' | 'LOGIN';
 }
 
 export interface SendEmailResult {
@@ -19,7 +20,7 @@ function createTransport() {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT || '465', 10);
   const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
+  const pass = process.env.SMTP_PASS ? process.env.SMTP_PASS.replace(/\s+/g, '') : undefined;
 
   if (!user || !pass) {
     return null;
@@ -40,7 +41,7 @@ function createTransport() {
  * Send branded 6-digit verification code email
  */
 export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEmailResult> {
-  const { to, code, fullName, isNewUser } = options;
+  const { to, code, fullName, isNewUser, purpose } = options;
   const cleanEmail = to.trim().toLowerCase();
 
   const transporter = createTransport();
@@ -51,7 +52,7 @@ export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEm
     console.log(`📧 [EMAIL OTP DEV SIMULATION]`);
     console.log(`   To: ${cleanEmail}`);
     console.log(`   Verification Code: [ ${code} ]`);
-    console.log(`   Action: ${isNewUser ? 'New Registration' : 'Log In'}`);
+    console.log(`   Action: ${purpose || (isNewUser ? 'New Registration' : 'Log In')}`);
     console.log(`   (Configure SMTP_USER and SMTP_PASS in server/.env to send real emails)`);
     console.log(`========================================================\n`);
 
@@ -64,9 +65,17 @@ export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEm
 
   const fromAddress = process.env.SMTP_FROM || `"TrustTag Xavfsiz Savdo" <${process.env.SMTP_USER}>`;
   const greeting = fullName ? `Hurmatli <b>${fullName}</b>,` : 'Assalomu alaykum,';
-  const actionText = isNewUser
-    ? "TrustTag xavfsiz P2P bozorida yangi hisob ochish uchun quyidagi tasdiqlash kodidan foydalaning:"
-    : "TrustTag hisobingizga kirish uchun quyidagi tasdiqlash kodidan foydalaning:";
+
+  let emailSubject = `[${code}] - TrustTag tasdiqlash kodi`;
+  let actionText = "TrustTag xizmatidan foydalanish uchun quyidagi tasdiqlash kodidan foydalaning:";
+
+  if (purpose === 'SIGNUP' || isNewUser) {
+    emailSubject = `[${code}] - TrustTag ro'yxatdan o'tish kodi`;
+    actionText = "TrustTag xavfsiz P2P bozorida yangi hisob ochish va parolingizni o'rnatish uchun quyidagi tasdiqlash kodidan foydalaning:";
+  } else if (purpose === 'RESET_PASSWORD') {
+    emailSubject = `[${code}] - TrustTag parolni tiklash kodi`;
+    actionText = "TrustTag hisobingiz parolini yangilash uchun quyidagi bir martalik tasdiqlash kodidan foydalaning:";
+  }
 
   const htmlContent = `
 <!DOCTYPE html>
@@ -133,7 +142,7 @@ export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEm
     const info = await transporter.sendMail({
       from: fromAddress,
       to: cleanEmail,
-      subject: `[${code}] - TrustTag hisobingiz uchun tasdiqlash kodi`,
+      subject: emailSubject,
       text: `Sizning TrustTag tasdiqlash kodingiz: ${code}. Kod 5 daqiqa davomida amal qiladi. Kodni hech kimga bermang.`,
       html: htmlContent,
     });

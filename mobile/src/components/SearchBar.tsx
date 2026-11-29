@@ -1,15 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
+import { useTranslation } from '../locales/i18n';
 
 interface SearchBarProps {
+  value?: string;
   onSearch: (query: string) => void;
   onClear: () => void;
 }
 
-export const SearchBar: React.FC<SearchBarProps> = ({ onSearch, onClear }) => {
-  const [query, setQuery] = useState('');
+export const SearchBar: React.FC<SearchBarProps> = ({ value = '', onSearch, onClear }) => {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState(value);
+
+  useEffect(() => {
+    setQuery(value);
+  }, [value]);
 
   const handleSearchSubmit = () => {
     onSearch(query.trim());
@@ -26,7 +33,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSearch, onClear }) => {
         <Ionicons name="search-outline" size={20} color={THEME.colors.textSecondary} style={styles.searchIcon} />
         <TextInput
           style={styles.input}
-          placeholder="Search for products..."
+          placeholder={t.searchPlaceholder}
           placeholderTextColor={THEME.colors.textMuted}
           value={query}
           onChangeText={setQuery}

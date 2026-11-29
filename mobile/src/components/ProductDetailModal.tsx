@@ -1,17 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Modal, Image, ScrollView, TouchableOpacity, StyleSheet, Linking, Alert } from 'react-native';
+import { View, Text, Modal, Image, ScrollView, TouchableOpacity, TextInput, StyleSheet, Linking, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { Product } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
 import { formatPrice } from '../utils/formatters';
+import { WebModalFrame } from './WebModalFrame';
 
 interface ProductDetailModalProps {
   product: Product | null;
   visible: boolean;
   onClose: () => void;
   onStartTrade: (product: Product, agreedPrice: number) => void;
+  onOpenSellerProfile?: (sellerId: string) => void;
+  onRequireAuth?: () => void;
 }
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
@@ -19,6 +22,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   visible,
   onClose,
   onStartTrade,
+  onOpenSellerProfile,
+  onRequireAuth,
 }) => {
   const { currentUser } = useAuth();
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(0);
@@ -27,17 +32,25 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [isFavorite, setIsFavorite] = useState(false);
 
   useEffect(() => {
+    setSelectedPhotoIndex(0);
+    setShowPriceNegotiateModal(false);
     if (visible && product && currentUser) {
       api.getFavorites(currentUser.id)
         .then((favs) => {
           setIsFavorite(favs.some((f: any) => f.id === product.id));
         })
         .catch(() => {});
+    } else {
+      setIsFavorite(false);
     }
-  }, [visible, product, currentUser]);
+  }, [visible, product?.id, currentUser]);
 
   const handleToggleFavorite = async () => {
-    if (!currentUser || !product) return;
+    if (!currentUser) {
+      onRequireAuth?.();
+      return;
+    }
+    if (!product) return;
     try {
       const res = await api.toggleFavorite(currentUser.id, product.id);
       setIsFavorite(res.isFavorite);
@@ -49,19 +62,25 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   if (!product) return null;
 
   const images = product.images?.length > 0 ? product.images : ['https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600'];
-  const priceParts = product.price.toFixed(2).split('.');
+  const safePhotoIndex = selectedPhotoIndex < images.length ? selectedPhotoIndex : 0;
 
   const handleStartTradeClick = () => {
-    if (currentUser?.id === product.sellerId) {
+    if (!currentUser) {
+      onRequireAuth?.();
+      return;
+    }
+    if (currentUser.id === product.sellerId) {
       Alert.alert('Eslatma', 'Bu sizning o\'z e\'loningiz.');
       return;
     }
-    setNegotiatedPriceInput(product.price.toString());
+    setNegotiatedPriceInput(String(Math.round(product.price)));
     setShowPriceNegotiateModal(true);
   };
 
   const handleConfirmStartTrade = () => {
-    const finalPrice = parseFloat(negotiatedPriceInput) || product.price;
+    const cleaned = negotiatedPriceInput.replace(/[^\d.]/g, '');
+    const parsed = parseFloat(cleaned);
+    const finalPrice = !isNaN(parsed) && parsed > 0 ? parsed : product.price;
     setShowPriceNegotiateModal(false);
     onStartTrade(product, finalPrice);
   };
@@ -88,6 +107,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
+      <WebModalFrame>
       <View style={styles.container}>
         {/* Top Navbar */}
         <View style={styles.navBar}>
@@ -109,10 +129,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
           {/* Main Photo Gallery */}
           <View style={styles.imageGallery}>
-            <Image source={{ uri: images[selectedPhotoIndex] }} style={styles.mainImage} resizeMode="cover" />
+            <Image source={{ uri: images[safePhotoIndex] }} style={styles.mainImage} resizeMode="cover" />
             <View style={styles.photoPagingBadge}>
               <Text style={styles.photoPagingText}>
-                {selectedPhotoIndex + 1} / {images.length}
+                {safePhotoIndex + 1} / {images.length}
               </Text>
             </View>
           </View>
@@ -170,8 +190,15 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </View>
 
           {/* Seller Trust Profile */}
-          <View style={styles.detailsCard}>
-            <Text style={styles.sectionHeading}>Seller Trust & Verification</Text>
+          <TouchableOpacity
+            style={styles.detailsCard}
+            activeOpacity={0.85}
+            onPress={() => onOpenSellerProfile?.(product.sellerId)}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={[styles.sectionHeading, { marginBottom: 0 }]}>Sotuvchi Ishonchliligi</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: THEME.colors.primary }}>Profilni ko'rish →</Text>
+            </View>
             <View style={styles.sellerHeader}>
               <Image
                 source={{
@@ -200,22 +227,40 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </Text>
               </View>
             </View>
-          </View>
+          </TouchableOpacity>
 
           {/* Delivery & Reach Breakdown */}
           <View style={styles.detailsCard}>
-            <Text style={styles.sectionHeading}>Delivery Coverage & Handover</Text>
+            <Text style={styles.sectionHeading}>Yetkazib Berish va Joylashuv</Text>
             <View style={styles.deliveryBlock}>
+              {(product.itemRegion || product.itemCity) && (
+                <View style={styles.deliveryRow}>
+                  <Ionicons name="pin-outline" size={18} color={THEME.colors.primary} />
+                  <View style={styles.deliveryTextCol}>
+                    <Text style={styles.deliverySublabel}>Mahsulot joylashuvi</Text>
+                    <Text style={styles.deliveryMainText}>
+                      {[product.itemRegion?.name, product.itemDistrict?.name, product.itemCity?.name]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </Text>
+                  </View>
+                </View>
+              )}
               <View style={styles.deliveryRow}>
                 <Ionicons name="location-outline" size={18} color={THEME.colors.primary} />
                 <View style={styles.deliveryTextCol}>
-                  <Text style={styles.deliverySublabel}>Delivery Reach</Text>
+                  <Text style={styles.deliverySublabel}>Yetkazib berish qamrovi</Text>
                   <Text style={styles.deliveryMainText}>
                     {product.deliveryScope === 'WHOLE_COUNTRY'
-                      ? '🚀 Delivers to Whole Country'
+                      ? '🚀 Butun O\'zbekiston bo\'ylab'
                       : product.deliveryScope === 'ONLINE_ONLY'
-                      ? '⚡ Digital Good: Available Everywhere'
-                      : '📍 Delivers to custom regions and cities'}
+                      ? '⚡ Raqamli mahsulot: Hamma joyda mavjud'
+                      : product.deliveryReach && product.deliveryReach.length > 0
+                      ? `📍 ${product.deliveryReach
+                          .map((r) => r.city?.name || r.district?.name || r.region?.name)
+                          .filter(Boolean)
+                          .join(', ')}`
+                      : '📍 Tanlangan hududlar bo\'yicha'}
                   </Text>
                 </View>
               </View>
@@ -270,11 +315,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </View>
 
           {/* Start Safe Trade Button */}
-          <TouchableOpacity style={styles.startTradeBtn} onPress={handleStartTradeClick}>
+          <TouchableOpacity
+            style={[
+              styles.startTradeBtn,
+              currentUser?.id === product.sellerId && { backgroundColor: '#64748B' },
+            ]}
+            onPress={handleStartTradeClick}
+          >
             <Ionicons name="shield-checkmark" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
             <View>
-              <Text style={styles.startTradeTitle}>Chat & Start Safe Trade</Text>
-              <Text style={styles.startTradeSubtitle}>Central Bank Protected</Text>
+              <Text style={styles.startTradeTitle}>
+                {currentUser?.id === product.sellerId ? 'Sizning E\'loningiz' : 'Chat & Xavfsiz Savdo'}
+              </Text>
+              <Text style={styles.startTradeSubtitle}>Markaziy Bank Kafolati</Text>
             </View>
           </TouchableOpacity>
         </View>
@@ -288,14 +341,20 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         >
           <View style={styles.priceModalOverlay}>
             <View style={styles.priceModalBox}>
-              <Text style={styles.priceModalTitle}>Start Safe Trade Session</Text>
+              <Text style={styles.priceModalTitle}>Xavfsiz Savdoni Boshlash</Text>
               <Text style={styles.priceModalDesc}>
-                Enter the final agreed price for this trade (you can negotiate with the seller first in chat):
+                Kelishilgan narxni kiriting (yoki sotuvchi bilan chatda kelishib, keyin o'zgartirishingiz mumkin):
               </Text>
 
               <View style={styles.priceInputBox}>
-                <Text style={styles.priceInputCurrency}>$</Text>
-                <Text style={styles.priceInputVal}>{negotiatedPriceInput || product.price}</Text>
+                <TextInput
+                  style={styles.priceInputVal}
+                  value={negotiatedPriceInput}
+                  onChangeText={setNegotiatedPriceInput}
+                  keyboardType="numeric"
+                  placeholder={String(Math.round(product.price))}
+                />
+                <Text style={styles.priceInputCurrency}>so'm</Text>
               </View>
 
               <View style={styles.priceModalBtns}>
@@ -303,19 +362,20 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   style={styles.priceCancelBtn}
                   onPress={() => setShowPriceNegotiateModal(false)}
                 >
-                  <Text style={styles.priceCancelText}>Cancel</Text>
+                  <Text style={styles.priceCancelText}>Bekor qilish</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.priceConfirmBtn}
                   onPress={handleConfirmStartTrade}
                 >
-                  <Text style={styles.priceConfirmText}>Enter Safe Trade</Text>
+                  <Text style={styles.priceConfirmText}>Suhbatni Boshlash</Text>
                 </TouchableOpacity>
               </View>
             </View>
           </View>
         </Modal>
       </View>
+      </WebModalFrame>
     </Modal>
   );
 };
@@ -626,19 +686,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: THEME.colors.canvasBg,
     borderRadius: THEME.borderRadius.md,
-    paddingVertical: 14,
+    borderWidth: 1.5,
+    borderColor: THEME.colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     marginBottom: 20,
   },
   priceInputCurrency: {
-    fontSize: 24,
+    fontSize: 16,
     fontWeight: '800',
     color: THEME.colors.primary,
-    marginRight: 4,
+    marginLeft: 6,
   },
   priceInputVal: {
-    fontSize: 32,
+    flex: 1,
+    fontSize: 24,
     fontWeight: '900',
     color: THEME.colors.primary,
+    textAlign: 'center',
   },
   priceModalBtns: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
@@ -15,6 +15,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({ visibl
 
   const [activeRegion, setActiveRegion] = useState<GeoRegion | null>(selectedRegion || (regions[0] || null));
   const [activeDistrict, setActiveDistrict] = useState<GeoDistrict | null>(selectedDistrict || null);
+
+  useEffect(() => {
+    if (visible) {
+      const reg = selectedRegion || regions[0] || null;
+      setActiveRegion(reg);
+      setActiveDistrict(selectedDistrict || reg?.districts?.[0] || null);
+    }
+  }, [visible, regions, selectedRegion, selectedDistrict]);
 
   const handleSelectEverywhere = () => {
     clearLocation();
@@ -166,6 +174,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: THEME.borderRadius.xl,
     height: '75%',
     padding: 16,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
     ...THEME.shadows.float,
   },
   header: {

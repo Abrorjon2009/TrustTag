@@ -109,9 +109,27 @@ export const api = {
       phoneNumber?: string | null;
     }>(`/auth/telegram/check-session?sessionId=${encodeURIComponent(sessionId)}`),
 
-  // Option C: Real Email OTP (100% Free Verification Code)
-  sendEmailOtp: (data: { email: string; fullName?: string; mode?: 'LOGIN' | 'SIGNUP' }) =>
-    request<{ success: boolean; message: string; email: string; isNewUser: boolean; devCode?: string }>('/auth/email/send-otp', {
+  // Option C: Real Email OTP & Verification
+  sendEmailOtp: (data: { email: string; fullName?: string; mode?: 'LOGIN' | 'SIGNUP' | 'RESET_PASSWORD' }) =>
+    request<{ success: boolean; message: string; email: string; isNewUser: boolean; devCode?: string; accountExists?: boolean }>('/auth/email/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  verifyEmailCode: (data: { email: string; code: string }) =>
+    request<{ success: boolean; message: string; email: string }>('/auth/email/verify-code', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  completeEmailSignup: (data: { email: string; code: string; password: string; fullName?: string }) =>
+    request<{ success: boolean; isNewUser: boolean; user: any; token: string; refreshToken: string; message?: string }>('/auth/email/complete-signup', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  resetEmailPassword: (data: { email: string; code: string; newPassword: string }) =>
+    request<{ success: boolean; user: any; token: string; refreshToken: string; message: string }>('/auth/email/reset-password', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -122,7 +140,7 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  // Option D: Email & Password (Legacy fallback)
+  // Option D: Email & Password
   registerWithEmail: (data: { email: string; password: string; fullName: string }) =>
     request<{ success: boolean; isNewUser: boolean; user: any; token: string; refreshToken: string }>('/auth/register-email', {
       method: 'POST',
@@ -130,7 +148,7 @@ export const api = {
     }),
 
   loginWithEmail: (data: { email: string; password: string }) =>
-    request<{ success: boolean; isNewUser: boolean; user: any; token: string; refreshToken: string }>('/auth/login-email', {
+    request<{ success: boolean; isNewUser: boolean; user: any; token: string; refreshToken: string; message?: string }>('/auth/login-email', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -148,22 +166,38 @@ export const api = {
       method: 'POST',
     }),
 
+  demoLogin: (userId: string) =>
+    request<{ success: boolean; user: any; token: string; refreshToken: string }>('/auth/demo-login', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
+
   // Payments & Escrow Initiation (Payme, Click, Uzcard/Humo, In-App Wallet)
-  initiatePayment: (tradeSessionId: string, paymentMethod: 'WALLET' | 'PAYME' | 'CLICK' | 'UZCARD_HUMO') =>
+  initiatePayment: (
+    tradeSessionId: string,
+    paymentMethod: 'WALLET' | 'PAYME' | 'CLICK' | 'UZCARD_HUMO',
+    confirmSandbox?: boolean
+  ) =>
     request<any>('/payments/initiate', {
       method: 'POST',
-      body: JSON.stringify({ tradeSessionId, paymentMethod }),
+      body: JSON.stringify({ tradeSessionId, paymentMethod, confirmSandbox }),
     }),
 
   // Media & Photo Upload
   uploadImage: async (imageUri: string, filename: string = 'photo.jpg'): Promise<{ url: string }> => {
     const formData = new FormData();
-    // @ts-ignore - React Native FormData accepts uri/type/name object
-    formData.append('image', {
-      uri: imageUri,
-      type: 'image/jpeg',
-      name: filename,
-    });
+    if (Platform.OS === 'web') {
+      const resp = await fetch(imageUri);
+      const blob = await resp.blob();
+      formData.append('image', blob, filename);
+    } else {
+      // @ts-ignore - React Native FormData accepts uri/type/name object
+      formData.append('image', {
+        uri: imageUri,
+        type: 'image/jpeg',
+        name: filename,
+      });
+    }
 
     return request<{ success: boolean; url: string }>('/upload', {
       method: 'POST',
@@ -247,6 +281,17 @@ export const api = {
       body: JSON.stringify({ sellerId }),
     }),
 
+  updateTradePrice: (id: string, agreedPrice: number) =>
+    request<any>(`/trades/${id}/price`, {
+      method: 'PUT',
+      body: JSON.stringify({ agreedPrice }),
+    }),
+
+  cancelTrade: (id: string) =>
+    request<any>(`/trades/${id}/cancel`, {
+      method: 'POST',
+    }),
+
   // Disputes & Admin
   fileDispute: (data: any) =>
     request<any>('/disputes', {
@@ -265,10 +310,10 @@ export const api = {
   // Wallet
   getWallet: (userId: string) => request<any>(`/wallets/${userId}`),
 
-  topupWallet: (userId: string, amount: number) =>
+  topupWallet: (userId: string, amount: number, paymentProvider?: string) =>
     request<any>(`/wallets/${userId}/topup`, {
       method: 'POST',
-      body: JSON.stringify({ amount }),
+      body: JSON.stringify({ amount, paymentProvider }),
     }),
 
   withdrawBank: (userId: string, amount: number, bankCardNumber?: string) =>

@@ -3,6 +3,7 @@ import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { Product } from '../types';
+import { useTranslation } from '../locales/i18n';
 
 interface ProductCardProps {
   product: Product;
@@ -17,6 +18,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   isFavorite = false,
   onToggleFavorite,
 }) => {
+  const { t } = useTranslation();
   const imageUrl = product.images?.[0] || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500';
 
   // Format price with space separator (e.g. 100 000)
@@ -24,19 +26,31 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
-  // Format condition badge (e.g. "Used · Good")
   const formatCondition = (cond?: string | null, type?: string) => {
-    if (type === 'ONLINE') return 'Digital';
-    if (!cond) return 'Used · Good';
-    return cond
-      .replace(/_/g, ' · ')
-      .toLowerCase()
-      .split(' ')
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(' ');
+    if (type === 'ONLINE') return t.catDigital;
+    switch (cond) {
+      case 'BRAND_NEW':
+        return t.conditionNew;
+      case 'LIKE_NEW':
+        return t.conditionLikeNew;
+      case 'USED_GOOD':
+        return t.conditionUsedGood;
+      case 'USED_FAIR':
+        return t.conditionFair;
+      case 'FOR_PARTS':
+        return t.conditionParts;
+      default:
+        return t.conditionUsedGood;
+    }
   };
 
   const conditionText = formatCondition(product.condition, product.productType);
+  const deliveryLabel =
+    product.deliveryScope === 'WHOLE_COUNTRY'
+      ? t.wholeCountry
+      : product.deliveryScope === 'ONLINE_ONLY'
+      ? t.instantOnline
+      : product.itemCity?.name || product.itemRegion?.name || t.localDelivery;
 
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.88}>
@@ -46,7 +60,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
         {/* Top-Left Condition Badge */}
         <View style={styles.conditionBadge}>
-          <Text style={styles.conditionText}>{conditionText}</Text>
+          <Text style={styles.conditionText} numberOfLines={1}>{conditionText}</Text>
         </View>
 
         {/* Top-Right Heart Button */}
@@ -71,23 +85,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <View style={styles.deliveryPill}>
           <Ionicons name="location-sharp" size={11} color={THEME.colors.textSecondary} style={{ marginRight: 3 }} />
           <Text style={styles.deliveryText} numberOfLines={1}>
-            {product.deliveryScope === 'WHOLE_COUNTRY'
-              ? 'Whole Country'
-              : product.deliveryScope === 'ONLINE_ONLY'
-              ? 'Instant Online'
-              : 'Whole Country'}
+            {deliveryLabel}
           </Text>
         </View>
       </View>
 
       {/* Card Content */}
       <View style={styles.content}>
-        {/* Title (14px Semibold #0F172A) */}
         <Text style={styles.title} numberOfLines={2}>
           {product.title}
         </Text>
 
-        {/* Price (16px Bold #FF6B00) */}
         <View style={styles.priceRow}>
           <Text style={styles.priceInteger}>{formattedPrice}</Text>
           <Text style={styles.currencyText}> so'm</Text>
@@ -109,7 +117,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               resizeMode="contain"
             />
             <Text style={styles.trustText}>
-              {product.seller?.successfulSalesCount || 21} Trusttag
+              {product.seller?.successfulSalesCount ?? 0}
             </Text>
           </View>
         </View>
@@ -193,12 +201,12 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   title: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
     color: THEME.colors.textDark,
-    lineHeight: 19,
+    lineHeight: 18,
     marginBottom: 6,
-    height: 38,
+    minHeight: 36,
   },
   priceRow: {
     flexDirection: 'row',

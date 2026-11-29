@@ -59,24 +59,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   };
 
-  const handleExecutePayment = async () => {
+const handleExecutePayment = async () => {
     if (!currentUser) return;
     setIsProcessing(true);
 
     try {
       if (selectedMethod === 'PAYME') {
-        // If tradeSessionId provided, initiate trade deposit
         if (tradeSessionId) {
-          const res = await api.initiatePayment(tradeSessionId, 'PAYME');
+          const res = await api.initiatePayment(tradeSessionId, 'PAYME', true);
           if (res.requiresRedirect && res.paymentUrl) {
-            // Open Payme Checkout
             Linking.openURL(res.paymentUrl).catch(() => {
               Alert.alert('Payme Rejimi', 'Haqiqiy Payme to\'lov sahifasi ochilmoqda.');
             });
+            Alert.alert('Payme To\'lovi', 'Payme to\'lov sahifasi ochildi. To\'lovni tasdiqlaganingizdan so\'ng hisob yangilanadi.');
+            onClose();
+            return;
           }
         } else {
-          // Wallet topup
-          await api.topupWallet(currentUser.id, amount);
+          await api.topupWallet(currentUser.id, amount, 'PAYME');
         }
         Alert.alert('Muvaffaqiyatli', `${formatPrice(amount)} Payme orqali Xavfsiz Hisobga kiritildi!`);
         onPaymentSuccess();
@@ -86,14 +86,17 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
       if (selectedMethod === 'CLICK') {
         if (tradeSessionId) {
-          const res = await api.initiatePayment(tradeSessionId, 'CLICK');
+          const res = await api.initiatePayment(tradeSessionId, 'CLICK', true);
           if (res.requiresRedirect && res.paymentUrl) {
             Linking.openURL(res.paymentUrl).catch(() => {
               Alert.alert('Click Rejimi', 'Haqiqiy Click to\'lov sahifasi ochilmoqda.');
             });
+            Alert.alert('Click To\'lovi', 'Click.uz to\'lov sahifasi ochildi. To\'lovni tasdiqlaganingizdan so\'ng hisob yangilanadi.');
+            onClose();
+            return;
           }
         } else {
-          await api.topupWallet(currentUser.id, amount);
+          await api.topupWallet(currentUser.id, amount, 'CLICK');
         }
         Alert.alert('Muvaffaqiyatli', `${formatPrice(amount)} Click.uz orqali Xavfsiz Hisobga kiritildi!`);
         onPaymentSuccess();
@@ -108,12 +111,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           setIsProcessing(false);
           return;
         }
+        const [mm, yy] = cardExpiry.split('/');
+        const month = parseInt(mm || '', 10);
+        if (!mm || !yy || yy.length !== 2 || isNaN(month) || month < 1 || month > 12) {
+          Alert.alert('Xatolik', 'Iltimos, karta amal qilish muddatini (OO/YY) to\'g\'ri kiriting');
+          setIsProcessing(false);
+          return;
+        }
 
         // Process Escrow deposit
         if (tradeSessionId) {
           await api.initiatePayment(tradeSessionId, 'UZCARD_HUMO');
         } else {
-          await api.topupWallet(currentUser.id, amount);
+          await api.topupWallet(currentUser.id, amount, 'UZCARD_HUMO');
         }
 
         const cardBrand = rawDigits.startsWith('8600') ? 'Uzcard' : rawDigits.startsWith('9860') ? 'Humo' : 'Karta';
@@ -326,6 +336,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     padding: 20,
     maxHeight: '90%',
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
   },
   header: {
     flexDirection: 'row',

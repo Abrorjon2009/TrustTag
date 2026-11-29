@@ -14,24 +14,36 @@ import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { Dispute } from '../types';
 import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { formatPrice } from '../utils/formatters';
+import { ConfirmModal } from './ConfirmModal';
+import { WebModalFrame } from './WebModalFrame';
 
 interface AdminDisputeModalProps {
   visible: boolean;
   onClose: () => void;
 }
 
+type ResolveAction = 'PAY_SELLER' | 'REFUND_BUYER' | 'BAN_ACCUSED' | 'DISMISS';
+
 export const AdminDisputeModal: React.FC<AdminDisputeModalProps> = ({ visible, onClose }) => {
+  const { currentUser } = useAuth();
   const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [selectedDispute, setSelectedDispute] = useState<Dispute | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isResolving, setIsResolving] = useState(false);
+  const [pendingAction, setPendingAction] = useState<ResolveAction | null>(null);
 
-  const loadDisputes = async () => {
+  const loadDisputes = async (keepSelectionId?: string) => {
     try {
       const data = await api.getDisputes();
       setDisputes(data);
-      if (data.length > 0 && !selectedDispute) {
-        setSelectedDispute(data[0]);
+      if (data.length > 0) {
+        const targetId = keepSelectionId || selectedDispute?.id;
+        const matched = targetId ? data.find((d: Dispute) => d.id === targetId) : null;
+        setSelectedDispute(matched || data[0]);
+      } else {
+        setSelectedDispute(null);
       }
     } catch (err) {
       console.error('Failed to load disputes:', err);
@@ -42,52 +54,49 @@ export const AdminDisputeModal: React.FC<AdminDisputeModalProps> = ({ visible, o
 
   useEffect(() => {
     if (visible) {
+      setIsLoading(true);
       loadDisputes();
     }
   }, [visible]);
 
-  const executeResolve = async (action: 'PAY_SELLER' | 'REFUND_BUYER' | 'BAN_ACCUSED') => {
+  const executeResolve = async (action: ResolveAction) => {
     if (!selectedDispute) return;
+    const targetId = selectedDispute.id;
+    setPendingAction(null);
     setIsResolving(true);
     try {
-      await api.resolveDispute(selectedDispute.id, {
+      await api.resolveDispute(targetId, {
         action,
         adminNotes: `Moderator reviewed evidence and resolved via ${action}`,
-        resolvedBy: 'Platform Admin',
+        resolvedBy: currentUser?.fullName || 'Platform Admin',
       });
-      Alert.alert('Success', `Case successfully resolved with action: ${action}`);
-      loadDisputes();
+      Alert.alert('Muvaffaqiyatli', `Ish bo'yicha qaror ijro etildi: ${action.replace(/_/g, ' ')}`);
+      await loadDisputes(targetId);
     } catch (err: any) {
-      Alert.alert('Resolution Failed', err.message || 'Error resolving dispute');
+      Alert.alert('Xatolik', err.message || 'Nizo hal qilinmadi');
     } finally {
       setIsResolving(false);
     }
   };
 
-  const handleResolve = (action: 'PAY_SELLER' | 'REFUND_BUYER' | 'BAN_ACCUSED') => {
+  const handleResolve = (action: ResolveAction) => {
     if (!selectedDispute) return;
-    Alert.alert(
-      'Moderator Decision',
-      `Execute Moderator Decision: ${action.replace(/_/g, ' ')}?\n\nThis will disburse funds and record an official administrative ruling.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Execute', style: 'destructive', onPress: () => executeResolve(action) },
-      ]
-    );
+    setPendingAction(action);
   };
 
   if (!visible) return null;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <WebModalFrame>
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Admin Dispute & Investigation Console</Text>
-          <TouchableOpacity onPress={loadDisputes} style={styles.refreshBtn}>
+          <Text style={styles.headerTitle}>Admin Nizolar Konsoli</Text>
+          <TouchableOpacity onPress={() => loadDisputes()} style={styles.refreshBtn}>
             <Ionicons name="refresh" size={20} color={THEME.colors.primary} />
           </TouchableOpacity>
         </View>
@@ -135,7 +144,7 @@ export const AdminDisputeModal: React.FC<AdminDisputeModalProps> = ({ visible, o
                         Product: {d.tradeSession.product.title}
                       </Text>
                       <Text style={styles.queueItemAmount}>
-                        Hold: ${d.tradeSession.agreedPrice.toFixed(2)}
+                        Hold: {formatPrice(d.tradeSession.agreedPrice)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -232,7 +241,16 @@ export const AdminDisputeModal: React.FC<AdminDisputeModalProps> = ({ visible, o
                       disabled={isResolving}
                     >
                       <Ionicons name="ban-outline" size={16} color="#FFF" />
-                      <Text style={styles.resBtnText}>Ban Accused Account</Text>
+                      <Text style={styles.resBtnText}>Ayblanuvchini Bloklash</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.resBtn, { backgroundColor: '#64748B' }]}
+                      onPress={() => handleResolve('DISMISS')}
+                      disabled={isResolving}
+                    >
+                      <Ionicons name="close-circle-outline" size={16} color="#FFF" />
+                      <Text style={styles.resBtnText}>Shikoyatni Rad Etish</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -242,7 +260,19 @@ export const AdminDisputeModal: React.FC<AdminDisputeModalProps> = ({ visible, o
             )}
           </View>
         )}
+
+        <ConfirmModal
+          visible={Boolean(pendingAction)}
+          title="Moderator Qarori"
+          message={`Qarorni tasdiqlaysizmi: ${pendingAction?.replace(/_/g, ' ')}?\n\nMablag'lar bo'yicha rasmiy qaror darhol ijro etiladi.`}
+          confirmText="Ijro Etish"
+          cancelText="Bekor"
+          type={pendingAction === 'BAN_ACCUSED' ? 'danger' : pendingAction === 'PAY_SELLER' ? 'success' : 'primary'}
+          onConfirm={() => pendingAction && executeResolve(pendingAction)}
+          onCancel={() => setPendingAction(null)}
+        />
       </View>
+      </WebModalFrame>
     </Modal>
   );
 };

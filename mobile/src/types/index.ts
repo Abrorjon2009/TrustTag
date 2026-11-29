@@ -138,6 +138,12 @@ export interface TradeSession {
   updatedAt: string;
   chatMessages: ChatMessage[];
   banner: TradeBannerInfo;
+  review?: {
+    id: string;
+    rating: number;
+    comment?: string | null;
+    createdAt: string;
+  } | null;
 }
 
 export interface Wallet {

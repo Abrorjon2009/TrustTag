@@ -1,12 +1,16 @@
 import { Router } from 'express';
 import { prisma } from '../db';
+import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
 // GET /api/wallets/:userId - Get wallet details & ledger transactions
-router.get('/:userId', async (req, res) => {
+router.get('/:userId', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { userId } = req.params;
+    if (req.userId !== userId && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized wallet access' });
+    }
 
     let wallet = await prisma.wallet.findUnique({
       where: { userId },
@@ -16,7 +20,7 @@ router.get('/:userId', async (req, res) => {
       wallet = await prisma.wallet.create({
         data: {
           userId,
-          availableBalance: 100.0, // Initial welcome test balance
+          availableBalance: 0.0,
         },
       });
     }
@@ -60,12 +64,15 @@ router.get('/:userId', async (req, res) => {
 });
 
 // POST /api/wallets/:userId/topup - Top up available balance
-router.post('/:userId/topup', async (req, res) => {
+router.post('/:userId/topup', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { userId } = req.params;
-    const { amount } = req.body;
+    if (req.userId !== userId && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized wallet operation' });
+    }
+    const { amount, paymentProvider } = req.body;
 
-    if (!amount || parseFloat(amount) <= 0) {
+    if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
       return res.status(400).json({ error: 'Invalid top-up amount' });
     }
 
@@ -89,8 +96,9 @@ router.post('/:userId/topup', async (req, res) => {
         destWalletId: wallet.id,
         amount: amt,
         txType: 'DEPOSIT_TOPUP',
+        paymentProvider: paymentProvider || 'WALLET',
         idempotencyKey: `topup_${userId}_${Date.now()}`,
-        notes: `User added ${amt.toLocaleString()} so'm to wallet via Bank Card`,
+        notes: `User added ${amt.toLocaleString()} so'm to wallet via ${paymentProvider || 'Bank Card'}`,
       },
     });
 
@@ -102,12 +110,15 @@ router.post('/:userId/topup', async (req, res) => {
 });
 
 // POST /api/wallets/:userId/withdraw-bank - Cash out to personal bank card
-router.post('/:userId/withdraw-bank', async (req, res) => {
+router.post('/:userId/withdraw-bank', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { userId } = req.params;
+    if (req.userId !== userId && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized wallet operation' });
+    }
     const { amount, bankCardNumber } = req.body;
 
-    if (!amount || parseFloat(amount) <= 0) {
+    if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
       return res.status(400).json({ error: 'Invalid withdrawal amount' });
     }
 

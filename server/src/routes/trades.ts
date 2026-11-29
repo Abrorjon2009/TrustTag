@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../db';
 import { v4 as uuidv4 } from 'uuid';
 import { io } from '../index';
+import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 const CENTRAL_VAULT_ID = '00000000-0000-0000-0000-000000000000';
@@ -95,12 +96,18 @@ export function getTradeBannerInfo(trade: any, currentUserId?: string) {
 }
 
 // POST /api/trades/start - Initiate or resume a Safe Trade session
-router.post('/start', async (req, res) => {
+router.post('/start', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { productId, buyerId, agreedPrice } = req.body;
+    const { productId, agreedPrice } = req.body;
+    const buyerId = req.userId!;
 
-    if (!productId || !buyerId || agreedPrice === undefined) {
+    if (!productId || agreedPrice === undefined) {
       return res.status(400).json({ error: 'Missing required parameters' });
+    }
+
+    const numericPrice = parseFloat(agreedPrice);
+    if (isNaN(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({ error: 'Invalid agreed price' });
     }
 
     const product = await prisma.product.findUnique({
@@ -109,6 +116,10 @@ router.post('/start', async (req, res) => {
 
     if (!product) {
       return res.status(404).json({ error: 'Product not found' });
+    }
+
+    if (product.status !== 'AVAILABLE') {
+      return res.status(400).json({ error: 'This product is no longer available for new trades' });
     }
 
     if (product.sellerId === buyerId) {
@@ -131,7 +142,7 @@ router.post('/start', async (req, res) => {
           productId,
           buyerId,
           sellerId: product.sellerId,
-          agreedPrice: parseFloat(agreedPrice),
+          agreedPrice: numericPrice,
           status: 'NEGOTIATING',
         },
       });
@@ -141,11 +152,22 @@ router.post('/start', async (req, res) => {
         data: {
           tradeSessionId: trade.id,
           senderId: buyerId,
-          messageText: `Started Safe Trade for "${product.title}" at agreed price of ${parseFloat(agreedPrice).toLocaleString()} so'm.`,
+          messageText: `Started Safe Trade for "${product.title}" at agreed price of ${numericPrice.toLocaleString()} so'm.`,
           isSystemEvent: true,
           systemEventType: 'TERMS_AGREED',
         },
       });
+
+      await prisma.notification.create({
+        data: {
+          userId: product.sellerId,
+          title: '💬 Yangi Savdo Taklifi!',
+          message: `"${product.title}" bo'yicha ${numericPrice.toLocaleString()} so'mga xavfsiz savdo suhbati boshlandi.`,
+          type: 'NEW_MESSAGE',
+          linkId: trade.id,
+        },
+      });
+      io.to(`user_${product.sellerId}`).emit('notification', { tradeId: trade.id });
     }
 
     res.json(trade);
@@ -156,9 +178,9 @@ router.post('/start', async (req, res) => {
 });
 
 // GET /api/trades/:id - Get trade session with banner state & chat history
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { currentUserId } = req.query;
+    const currentUserId = req.userId!;
     const trade = await prisma.tradeSession.findUnique({
       where: { id: req.params.id },
       include: {
@@ -186,6 +208,7 @@ router.get('/:id', async (req, res) => {
             successfulSalesCount: true,
           },
         },
+        review: true,
         chatMessages: {
           orderBy: { createdAt: 'asc' },
           include: {
@@ -205,7 +228,11 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Trade session not found' });
     }
 
-    const banner = getTradeBannerInfo(trade, currentUserId as string);
+    if (trade.buyerId !== currentUserId && trade.sellerId !== currentUserId && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized to access this trade' });
+    }
+
+    const banner = getTradeBannerInfo(trade, currentUserId);
 
     res.json({
       ...trade,
@@ -222,9 +249,12 @@ router.get('/:id', async (req, res) => {
 });
 
 // GET /api/trades/user/:userId - List all trades for a user (as buyer or seller)
-router.get('/user/:userId', async (req, res) => {
+router.get('/user/:userId', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { userId } = req.params;
+    if (req.userId !== userId && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
     const trades = await prisma.tradeSession.findMany({
       where: {
         OR: [{ buyerId: userId }, { sellerId: userId }],
@@ -258,13 +288,16 @@ router.get('/user/:userId', async (req, res) => {
 });
 
 // GET /api/trades/product/:productId - List all trades/chats for a specific product
-router.get('/product/:productId', async (req, res) => {
+router.get('/product/:productId', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { productId } = req.params;
-    const currentUserId = req.query.currentUserId as string | undefined;
+    const currentUserId = req.userId!;
 
     const trades = await prisma.tradeSession.findMany({
-      where: { productId },
+      where: {
+        productId,
+        OR: [{ buyerId: currentUserId }, { sellerId: currentUserId }],
+      },
       include: {
         product: true,
         buyer: { select: { id: true, fullName: true, avatarUrl: true, phoneNumber: true } },
@@ -294,9 +327,9 @@ router.get('/product/:productId', async (req, res) => {
 });
 
 // POST /api/trades/:id/deposit - Customer deposits agreed price into Central Account
-router.post('/:id/deposit', async (req, res) => {
+router.post('/:id/deposit', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const buyerId = req.body.buyerId || req.body.userId;
+    const buyerId = req.userId!;
     const tradeId = req.params.id;
 
     const trade = await prisma.tradeSession.findUnique({
@@ -409,6 +442,7 @@ router.post('/:id/deposit', async (req, res) => {
         tradeId: trade.id,
         newStatus: 'MONEY_IN_SAFE_HOLD',
       });
+      io.to(`user_${trade.sellerId}`).emit('notification', { tradeId: trade.id });
     }
 
     res.json({ success: true, message: 'Funds secured in Central Account' });
@@ -419,9 +453,9 @@ router.post('/:id/deposit', async (req, res) => {
 });
 
 // POST /api/trades/:id/receive - Customer confirms "Product Received" -> releases money to seller
-router.post('/:id/receive', async (req, res) => {
+router.post('/:id/receive', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const buyerId = req.body.buyerId || req.body.userId;
+    const buyerId = req.userId!;
     const tradeId = req.params.id;
 
     const trade = await prisma.tradeSession.findUnique({
@@ -533,6 +567,7 @@ router.post('/:id/receive', async (req, res) => {
         tradeId: trade.id,
         newStatus: 'COMPLETED',
       });
+      io.to(`user_${trade.sellerId}`).emit('notification', { tradeId: trade.id });
     }
 
     res.json({ success: true, message: 'Trade successfully completed and money sent to Seller' });
@@ -543,9 +578,9 @@ router.post('/:id/receive', async (req, res) => {
 });
 
 // POST /api/trades/:id/withdraw - Customer withdraws money from Central Account
-router.post('/:id/withdraw', async (req, res) => {
+router.post('/:id/withdraw', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const buyerId = req.body.buyerId || req.body.userId;
+    const buyerId = req.userId!;
     const tradeId = req.params.id;
 
     const trade = await prisma.tradeSession.findUnique({
@@ -650,6 +685,7 @@ router.post('/:id/withdraw', async (req, res) => {
         tradeId: trade.id,
         newStatus: 'CANCELLED_WITHDRAWN',
       });
+      io.to(`user_${trade.sellerId}`).emit('notification', { tradeId: trade.id });
     }
 
     res.json({ success: true, message: 'Money withdrawn back to Customer account' });
@@ -660,9 +696,9 @@ router.post('/:id/withdraw', async (req, res) => {
 });
 
 // POST /api/trades/:id/ship - Seller marks product as shipped/handed over
-router.post('/:id/ship', async (req, res) => {
+router.post('/:id/ship', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const sellerId = req.body.sellerId || req.body.userId;
+    const sellerId = req.userId!;
     const tradeId = req.params.id;
 
     const trade = await prisma.tradeSession.findUnique({
@@ -725,12 +761,90 @@ router.post('/:id/ship', async (req, res) => {
         shippedAt,
         autoReleaseAt,
       });
+      io.to(`user_${trade.buyerId}`).emit('notification', { tradeId: trade.id });
     }
 
     res.json({ success: true, message: 'Product marked as shipped/delivered', trade: updated });
   } catch (error) {
     console.error('Ship error:', error);
     res.status(500).json({ error: 'Failed to mark product as shipped' });
+  }
+});
+
+// PUT /api/trades/:id/price - Update agreed price during NEGOTIATING stage
+router.put('/:id/price', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const tradeId = req.params.id;
+    const numericPrice = parseFloat(req.body.agreedPrice);
+    if (isNaN(numericPrice) || numericPrice <= 0) {
+      return res.status(400).json({ error: 'Invalid price' });
+    }
+
+    const trade = await prisma.tradeSession.findUnique({ where: { id: tradeId } });
+    if (!trade) return res.status(404).json({ error: 'Trade not found' });
+    if (trade.buyerId !== req.userId && trade.sellerId !== req.userId) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+    if (trade.status !== 'NEGOTIATING') {
+      return res.status(400).json({ error: 'Price can only be updated before deposit' });
+    }
+
+    const updated = await prisma.tradeSession.update({
+      where: { id: tradeId },
+      data: { agreedPrice: numericPrice },
+    });
+
+    await prisma.chatMessage.create({
+      data: {
+        tradeSessionId: tradeId,
+        senderId: req.userId!,
+        messageText: `💰 Kelishilgan narx yangilandi: ${numericPrice.toLocaleString()} so'm`,
+        isSystemEvent: true,
+        systemEventType: 'TERMS_AGREED',
+      },
+    });
+
+    io.to(`trade_${tradeId}`).emit('trade_status_updated', { tradeId, agreedPrice: numericPrice });
+    res.json({ success: true, trade: updated });
+  } catch (error) {
+    console.error('Update trade price error:', error);
+    res.status(500).json({ error: 'Failed to update price' });
+  }
+});
+
+// POST /api/trades/:id/cancel - Cancel trade during NEGOTIATING stage
+router.post('/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const tradeId = req.params.id;
+    const trade = await prisma.tradeSession.findUnique({ where: { id: tradeId } });
+    if (!trade) return res.status(404).json({ error: 'Trade not found' });
+    if (trade.buyerId !== req.userId && trade.sellerId !== req.userId) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+    if (trade.status !== 'NEGOTIATING') {
+      return res.status(400).json({ error: 'Only negotiating trades can be cancelled directly' });
+    }
+
+    const updated = await prisma.tradeSession.update({
+      where: { id: tradeId },
+      data: { status: 'CANCELLED_WITHDRAWN', withdrawnAt: new Date() },
+    });
+
+    await prisma.chatMessage.create({
+      data: {
+        tradeSessionId: tradeId,
+        senderId: req.userId!,
+        messageText: '❌ Savdo suhbati tomonlar tomonidan bekor qilindi.',
+        isSystemEvent: true,
+        systemEventType: 'MONEY_WITHDRAWN',
+      },
+    });
+
+    io.to(`trade_${tradeId}`).emit('trade_status_updated', { tradeId, newStatus: 'CANCELLED_WITHDRAWN' });
+    res.json({ success: true, trade: updated });
+  } catch (error) {
+    console.error('Cancel trade error:', error);
+    res.status(500).json({ error: 'Failed to cancel trade' });
   }
 });
 

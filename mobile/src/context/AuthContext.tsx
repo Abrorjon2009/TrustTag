@@ -111,8 +111,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshCurrentUser = async () => {
     if (!currentUser) return;
     try {
-      const fresh = await api.getUserProfile(currentUser.id);
-      if (fresh) setCurrentUser(fresh);
+      const fresh = await api.getMe();
+      if (fresh) {
+        setCurrentUser(fresh);
+        if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(fresh));
+        }
+      }
     } catch (e) {
       console.error('Failed to refresh user profile:', e);
     }
@@ -121,24 +126,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const switchUser = async (userId: string) => {
     const found = users.find((u) => u.id === userId);
     if (found) {
+      try {
+        const authRes = await api.demoLogin(found.id);
+        if (authRes?.token && authRes?.user) {
+          await loginWithToken(authRes.user, authRes.token);
+          return;
+        }
+      } catch (e) {
+        // Fallback if demoLogin unavailable
+        if (found.phoneNumber) {
+          try {
+            const authRes = await api.verifyOtp(found.phoneNumber, '123456');
+            if (authRes?.token) {
+              await loginWithToken(authRes.user, authRes.token);
+              return;
+            }
+          } catch {}
+        }
+      }
       setCurrentUser(found);
       if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(found));
-      }
-      try {
-        // Automatically obtain matching session token for seamless role switching
-        if (found.phoneNumber) {
-          const authRes = await api.verifyOtp(found.phoneNumber, '123456');
-          if (authRes?.token) {
-            setAuthToken(authRes.token);
-            setTokenState(authRes.token);
-            if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-              localStorage.setItem(STORAGE_KEY_TOKEN, authRes.token);
-            }
-          }
-        }
-      } catch (e) {
-        console.log('Role switch token sync note:', e);
       }
     }
   };

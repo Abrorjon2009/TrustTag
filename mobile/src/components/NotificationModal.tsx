@@ -4,25 +4,34 @@ import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
+import { WebModalFrame } from './WebModalFrame';
 
 interface NotificationModalProps {
   visible: boolean;
   onClose: () => void;
   onSelectNotification: (linkId?: string | null) => void;
+  onRequireAuth?: () => void;
+  onNotificationsUpdated?: () => void;
 }
 
 export const NotificationModal: React.FC<NotificationModalProps> = ({
   visible,
   onClose,
   onSelectNotification,
+  onRequireAuth,
+  onNotificationsUpdated,
 }) => {
   const { currentUser } = useAuth();
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
 
   const loadNotifications = async () => {
-    if (!currentUser) return;
+    if (!currentUser) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
     try {
       const data = await api.getNotifications(currentUser.id);
       setNotifications(data.notifications || []);
@@ -35,47 +44,82 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
   };
 
   useEffect(() => {
-    if (visible && currentUser) {
-      loadNotifications();
+    if (visible) {
+      if (currentUser) {
+        loadNotifications();
+      } else {
+        setNotifications([]);
+        setUnreadCount(0);
+        setIsLoading(false);
+      }
     }
-  }, [visible, currentUser]);
+  }, [visible, currentUser?.id]);
 
   const handleMarkAllRead = async () => {
     if (!currentUser) return;
     await api.markNotificationsRead(currentUser.id);
-    loadNotifications();
+    await loadNotifications();
+    onNotificationsUpdated?.();
+  };
+
+  const handleSelectItem = async (item: any) => {
+    if (currentUser && !item.isRead) {
+      api.markNotificationsRead(currentUser.id, item.id)
+        .then(() => onNotificationsUpdated?.())
+        .catch(() => {});
+    }
+    onSelectNotification(item.linkId);
+    onClose();
   };
 
   if (!visible) return null;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <WebModalFrame>
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Notifications ({unreadCount} new)</Text>
+          <Text style={styles.headerTitle}>Bildirishnomalar ({unreadCount})</Text>
           {unreadCount > 0 ? (
             <TouchableOpacity onPress={handleMarkAllRead} style={styles.markReadBtn}>
-              <Text style={styles.markReadText}>Mark read</Text>
+              <Text style={styles.markReadText}>O'qildi</Text>
             </TouchableOpacity>
           ) : (
             <View style={{ width: 60 }} />
           )}
         </View>
 
-        {isLoading ? (
+        {!currentUser ? (
+          <View style={styles.emptyCenter}>
+            <Ionicons name="notifications-outline" size={48} color={THEME.colors.textMuted} />
+            <Text style={styles.emptyTitle}>Tizimga kiring</Text>
+            <Text style={styles.emptySub}>
+              Savdo bildirishnomalari va xabarlarni ko'rish uchun akkauntingizga kiring.
+            </Text>
+            <TouchableOpacity
+              style={{ marginTop: 12, backgroundColor: THEME.colors.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 }}
+              onPress={() => {
+                onClose();
+                onRequireAuth?.();
+              }}
+            >
+              <Text style={{ color: '#FFF', fontWeight: '700' }}>Kirish</Text>
+            </TouchableOpacity>
+          </View>
+        ) : isLoading ? (
           <View style={styles.loaderCenter}>
             <ActivityIndicator size="large" color={THEME.colors.primary} />
           </View>
         ) : notifications.length === 0 ? (
           <View style={styles.emptyCenter}>
             <Ionicons name="notifications-off-outline" size={48} color={THEME.colors.textMuted} />
-            <Text style={styles.emptyTitle}>No Notifications</Text>
+            <Text style={styles.emptyTitle}>Bildirishnomalar yo'q</Text>
             <Text style={styles.emptySub}>
-              You'll be alerted here whenever money is held, released, or withdrawn in your trades!
+              Savdolaringizda pul kiritilganda, yechilganda yoki yangi xabar kelganda shu yerda ko'rinadi!
             </Text>
           </View>
         ) : (
@@ -84,10 +128,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
               <TouchableOpacity
                 key={item.id}
                 style={[styles.itemCard, !item.isRead && styles.itemCardUnread]}
-                onPress={() => {
-                  onSelectNotification(item.linkId);
-                  onClose();
-                }}
+                onPress={() => handleSelectItem(item)}
               >
                 <View style={styles.iconBox}>
                   <Ionicons
@@ -125,6 +166,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
           </ScrollView>
         )}
       </View>
+      </WebModalFrame>
     </Modal>
   );
 };

@@ -54,21 +54,15 @@ export function getLatestPolledSession(): string | null {
   return latestId;
 }
 
-// Latest verified session globally (within last 5 minutes)
-let latestVerifiedSession: TelegramAuthSessionData | null = null;
-
 export function getTelegramSession(sessionId: string): TelegramAuthSessionData | null {
+  if (!sessionId || sessionId === 'latest') {
+    return null;
+  }
   registerPolledSession(sessionId);
 
-  // 1. Direct match
+  // Direct session match only (prevents cross-user session hijacking)
   const direct = activeSessions.get(sessionId);
   if (direct) return direct;
-
-  // 2. If sessionId is 'latest' or if any verification happened in the last 3 minutes
-  if (latestVerifiedSession && (Date.now() - latestVerifiedSession.createdAt < 3 * 60 * 1000)) {
-    activeSessions.set(sessionId, latestVerifiedSession);
-    return latestVerifiedSession;
-  }
 
   return null;
 }
@@ -97,6 +91,10 @@ function formatUserResponse(user: any) {
     isPhoneVerified: user.isPhoneVerified,
     isEmailVerified: user.isEmailVerified,
     isAdmin: user.isAdmin,
+    isBanned: user.isBanned,
+    successfulSalesCount: user.successfulSalesCount ?? 0,
+    successfulBuysCount: user.successfulBuysCount ?? 0,
+    unresolvedReportsCount: user.unresolvedReportsCount ?? 0,
     preferredLang: user.preferredLang,
     authProvider: user.authProvider,
     telegramUsername: user.telegramUsername,
@@ -300,13 +298,6 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
       };
 
       activeSessions.set(sessionId, sessionData);
-      latestVerifiedSession = sessionData;
-
-      // Fulfill ALL sessions currently being polled by open browser tabs
-      for (const waitingId of activelyPolledSessions.keys()) {
-        activeSessions.set(waitingId, sessionData);
-      }
-      activelyPolledSessions.clear();
 
       // Emit via WebSockets
       if (io) {
@@ -448,13 +439,6 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
       };
 
       activeSessions.set(targetSessionId, sessionData);
-      latestVerifiedSession = sessionData;
-
-      // Fulfill ALL sessions currently waiting in open browser tabs
-      for (const waitingId of activelyPolledSessions.keys()) {
-        activeSessions.set(waitingId, sessionData);
-      }
-      activelyPolledSessions.clear();
 
       // Emit via WebSockets for instant realtime login
       if (io) {

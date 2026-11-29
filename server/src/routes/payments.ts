@@ -70,33 +70,46 @@ router.post('/initiate', requireAuth, async (req: AuthRequest, res) => {
 
     const amountUzs = trade.agreedPrice; // in UZS (sum)
 
-    // Option 1: Direct Payme checkout URL
+    // Option 1: Direct Payme checkout URL (or sandbox instant completion when sandbox credentials are active)
     if (paymentMethod === 'PAYME') {
+      const isSandbox = PAYME_MERCHANT_ID === 'sandbox_merchant_id';
       const paymeParams = `m=${PAYME_MERCHANT_ID};ac.trade_id=${trade.id};a=${amountUzs * 100};c=https://trusttag.uz/payment/callback`;
       const paymeUrl = `https://checkout.paycom.uz/${Buffer.from(paymeParams).toString('base64')}`;
-      return res.json({
-        provider: 'PAYME',
-        amount: amountUzs,
-        currency: 'UZS',
-        paymentUrl: paymeUrl,
-        requiresRedirect: true,
-      });
+      if (!isSandbox || !req.body.confirmSandbox) {
+        return res.json({
+          provider: 'PAYME',
+          amount: amountUzs,
+          currency: 'UZS',
+          paymentUrl: paymeUrl,
+          requiresRedirect: true,
+          isSandbox,
+        });
+      }
     }
 
-    // Option 2: Click.uz checkout URL
+    // Option 2: Click.uz checkout URL (or sandbox instant completion)
     if (paymentMethod === 'CLICK') {
+      const isSandbox = CLICK_MERCHANT_ID === 'sandbox_merchant_id';
       const clickUrl = `https://my.click.uz/services/pay?service_id=${CLICK_SERVICE_ID}&merchant_id=${CLICK_MERCHANT_ID}&amount=${amountUzs}&transaction_param=${trade.id}&return_url=https://trusttag.uz/payment/callback`;
-      return res.json({
-        provider: 'CLICK',
-        amount: amountUzs,
-        currency: 'UZS',
-        paymentUrl: clickUrl,
-        requiresRedirect: true,
-      });
+      if (!isSandbox || !req.body.confirmSandbox) {
+        return res.json({
+          provider: 'CLICK',
+          amount: amountUzs,
+          currency: 'UZS',
+          paymentUrl: clickUrl,
+          requiresRedirect: true,
+          isSandbox,
+        });
+      }
     }
 
-    // Option 3: In-App Wallet or Direct Uzbek Card (Uzcard/Humo) Instant Escrow Lock
-    if (paymentMethod === 'WALLET' || paymentMethod === 'UZCARD_HUMO') {
+    // Option 3: In-App Wallet, Direct Uzbek Card (Uzcard/Humo), or confirmed Sandbox Payme/Click Escrow Lock
+    if (
+      paymentMethod === 'WALLET' ||
+      paymentMethod === 'UZCARD_HUMO' ||
+      paymentMethod === 'PAYME' ||
+      paymentMethod === 'CLICK'
+    ) {
       const vault = await getOrCreateVault();
       const vaultWallet = vault.wallet!;
       const buyerWallet = trade.buyer.wallet;
@@ -191,6 +204,11 @@ router.post('/initiate', requireAuth, async (req: AuthRequest, res) => {
         depositedAt: updatedTrade.depositedAt,
         autoReleaseAt: updatedTrade.autoReleaseAt,
       });
+      io.to(`trade_${trade.id}`).emit('trade_status_updated', {
+        tradeId: trade.id,
+        newStatus: 'MONEY_IN_SAFE_HOLD',
+      });
+      io.to(`user_${trade.sellerId}`).emit('notification', { tradeId: trade.id });
 
       return res.json({
         success: true,

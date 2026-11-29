@@ -48,17 +48,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
   const [devCode, setDevCode] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(60);
 
-  // Email state (100% Free Email OTP Verification)
-  const [emailMode, setEmailMode] = useState<'LOGIN' | 'SIGNUP'>('LOGIN');
-  const [emailAuthType, setEmailAuthType] = useState<'OTP' | 'PASSWORD'>('OTP');
-  const [emailStep, setEmailStep] = useState<'INPUT' | 'OTP'>('INPUT');
+  // Email state:
+  // Modes: 'LOGIN' (Email + Password, NO OTP) | 'SIGNUP' (Name + Email -> OTP Code -> Create Password) | 'FORGOT_PASSWORD' (Email -> OTP -> New Password)
+  const [emailMode, setEmailMode] = useState<'LOGIN' | 'SIGNUP' | 'FORGOT_PASSWORD'>('LOGIN');
+  const [emailStep, setEmailStep] = useState<'INPUT' | 'OTP' | 'PASSWORD'>('INPUT');
   const [email, setEmail] = useState('');
   const [emailFullName, setEmailFullName] = useState('');
   const [emailOtpCode, setEmailOtpCode] = useState('');
   const [emailDevCode, setEmailDevCode] = useState<string | null>(null);
   const [emailCountdown, setEmailCountdown] = useState(60);
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // Google state
   const [googleMode, setGoogleMode] = useState<'LOGIN' | 'SIGNUP'>('LOGIN');
@@ -328,15 +330,62 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
     Alert.alert('Saqlandi', `@${clean} muvaffaqiyatli saqlandi!`);
   };
 
-  // 4. Real Email OTP Handlers (100% Free Verification Code)
-  const handleSendEmailOtp = async () => {
+  // 4. Email Auth Handlers (Log in with Password, Sign up with OTP -> Password)
+  // A. Log In with Email & Password (NO verification code is sent while logging in)
+  const handleEmailLogin = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri email manzil kiriting');
+      return;
+    }
+    if (!password || password.length < 6) {
+      Alert.alert('Xatolik', 'Iltimos, parolingizni kiriting (kamida 6 ta belgi)');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await api.loginWithEmail({
+        email: cleanEmail,
+        password,
+      });
+
+      await loginWithToken(res.user, res.token);
+      Alert.alert('Muvaffaqiyatli', res.message || `Xush kelibsiz, ${res.user.fullName}!`);
+      handleClose();
+    } catch (err: any) {
+      if (err.message && (err.message.includes('needsPasswordSetup') || err.message.includes('Parolni unutdingizmi'))) {
+        Alert.alert(
+          'Parol o\'rnatish',
+          'Ushbu hisob uchun parol hali o\'rnatilmagan. Hozir yangi parol o\'rnatishni xohlaysizmi?',
+          [
+            { text: 'Bekor qilish', style: 'cancel' },
+            {
+              text: 'Parol o\'rnatish',
+              onPress: () => {
+                setEmailMode('FORGOT_PASSWORD');
+                setEmailStep('INPUT');
+              },
+            },
+          ]
+        );
+      } else {
+        Alert.alert('Kirishda Xatolik', err.message || 'Email yoki parol noto\'g\'ri');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // B. Step 1: Send verification code to email while signing in / registering
+  const handleSendSignupOtp = async () => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
       Alert.alert('Xatolik', 'Iltimos, to\'g\'ri email manzil kiriting');
       return;
     }
 
-    if (emailMode === 'SIGNUP' && !emailFullName.trim()) {
+    if (!emailFullName.trim()) {
       Alert.alert('Xatolik', 'Iltimos, ism va familiyangizni kiriting');
       return;
     }
@@ -346,17 +395,125 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
       const res = await api.sendEmailOtp({
         email: cleanEmail,
         fullName: emailFullName.trim(),
-        mode: emailMode,
+        mode: 'SIGNUP',
       });
 
       setEmail(res.email);
       if (res.devCode) {
         setEmailDevCode(res.devCode);
-        setEmailOtpCode(res.devCode); // Pre-fill in dev simulation mode
+        setEmailOtpCode(res.devCode);
       }
       setEmailStep('OTP');
       setEmailCountdown(60);
-      Alert.alert('Kod Yuborildi', `6 xonali tasdiqlash kodi ${res.email} manziliga yuborildi. Iltimos, pochtangizni tekshiring.`);
+      Alert.alert(
+        'Kod Yuborildi',
+        `6 xonali tasdiqlash kodi ${res.email} pochtangizga yuborildi. Iltimos, pochtangizni (Spam papkasini ham) tekshiring.`
+      );
+    } catch (err: any) {
+      if (err.message && err.message.includes('allaqachon mavjud')) {
+        Alert.alert(
+          'Akkaunt Mavjud',
+          'Ushbu email bilan akkaunt allaqachon mavjud. Iltimos, parolingiz bilan tizimga kiring.',
+          [
+            { text: 'Bekor qilish', style: 'cancel' },
+            {
+              text: 'Tizimga Kirish',
+              onPress: () => {
+                setEmailMode('LOGIN');
+                setEmailStep('INPUT');
+                setPassword('');
+              },
+            },
+          ]
+        );
+      } else {
+        Alert.alert('Xatolik', err.message || 'Emailga kod yuborishda xatolik yuz berdi');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // C. Step 2: Verification code is entered & verified
+  const handleVerifySignupOtp = async () => {
+    if (!emailOtpCode || emailOtpCode.trim().length < 4) {
+      Alert.alert('Xatolik', 'Iltimos, pochtangizga kelgan 6 xonali tasdiqlash kodini kiriting');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await api.verifyEmailCode({
+        email: email.trim().toLowerCase(),
+        code: emailOtpCode.trim(),
+      });
+
+      // Code successfully verified -> proceed to Step 3: Create password
+      setEmailStep('PASSWORD');
+      Alert.alert('Tasdiqlandi!', 'Email muvaffaqiyatli tasdiqlandi. Endi hisobingiz uchun xavfsiz parol yarating.');
+    } catch (err: any) {
+      Alert.alert('Xatolik', err.message || 'Tasdiqlash kodi noto\'g\'ri yoki muddati o\'tgan');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // D. Step 3: Password is created and registration completed
+  const handleCompleteSignup = async () => {
+    if (!password || password.length < 6) {
+      Alert.alert('Xatolik', 'Parol kamida 6 ta belgidan iborat bo\'lishi kerak');
+      return;
+    }
+    if (password !== confirmPassword) {
+      Alert.alert('Xatolik', 'Kiritilgan parollar bir-biriga mos kelmadi');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await api.completeEmailSignup({
+        email: email.trim().toLowerCase(),
+        code: emailOtpCode.trim(),
+        password,
+        fullName: emailFullName.trim(),
+      });
+
+      await loginWithToken(res.user, res.token);
+      Alert.alert(
+        'Tabriklaymiz!',
+        `Xush kelibsiz, ${res.user.fullName}! Hisobingiz yaratildi va 1,200,000 UZS start balansi berildi.`
+      );
+      handleClose();
+    } catch (err: any) {
+      Alert.alert('Xatolik', err.message || 'Ro\'yxatdan o\'tishni yakunlashda xatolik yuz berdi');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // E. Forgot Password Handlers
+  const handleSendForgotPasswordOtp = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri email manzil kiriting');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await api.sendEmailOtp({
+        email: cleanEmail,
+        mode: 'RESET_PASSWORD',
+      });
+
+      setEmail(res.email);
+      if (res.devCode) {
+        setEmailDevCode(res.devCode);
+        setEmailOtpCode(res.devCode);
+      }
+      setEmailStep('OTP');
+      setEmailCountdown(60);
+      Alert.alert('Kod Yuborildi', `Parolni tiklash kodi ${res.email} manziliga yuborildi.`);
     } catch (err: any) {
       Alert.alert('Xatolik', err.message || 'Emailga kod yuborishda xatolik yuz berdi');
     } finally {
@@ -364,25 +521,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
     }
   };
 
-  const handleVerifyEmailOtp = async () => {
+  const handleVerifyForgotPasswordOtp = async () => {
     if (!emailOtpCode || emailOtpCode.trim().length < 4) {
-      Alert.alert('Xatolik', 'Iltimos, 6 xonali tasdiqlash kodini kiriting');
+      Alert.alert('Xatolik', 'Iltimos, pochtangizga kelgan 6 xonali tasdiqlash kodini kiriting');
       return;
     }
 
     setIsLoading(true);
     try {
-      const res = await api.verifyEmailOtp({
-        email,
+      await api.verifyEmailCode({
+        email: email.trim().toLowerCase(),
         code: emailOtpCode.trim(),
-        fullName: emailFullName.trim(),
-        mode: emailMode,
       });
-
-      await loginWithToken(res.user, res.token);
-      const title = res.isNewUser || emailMode === 'SIGNUP' ? 'Xush kelibsiz!' : 'Muvaffaqiyatli';
-      Alert.alert(title, res.message || `${res.user.fullName}, tizimga muvaffaqiyatli kirdingiz!`);
-      handleClose();
+      setEmailStep('PASSWORD');
     } catch (err: any) {
       Alert.alert('Xatolik', err.message || 'Tasdiqlash kodi noto\'g\'ri yoki eskirgan');
     } finally {
@@ -390,44 +541,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
     }
   };
 
-  // Legacy Password Handler fallback
-  const handleEmailPasswordAuth = async () => {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri email manzil kiriting');
+  const handleResetPasswordSubmit = async () => {
+    if (!password || password.length < 6) {
+      Alert.alert('Xatolik', 'Yangi parol kamida 6 ta belgidan iborat bo\'lishi kerak');
       return;
     }
-    if (!password || password.length < 6) {
-      Alert.alert('Xatolik', 'Parol kamida 6 ta belgidan iborat bo\'lishi kerak');
+    if (password !== confirmPassword) {
+      Alert.alert('Xatolik', 'Kiritilgan parollar bir-biriga mos kelmadi');
       return;
     }
 
     setIsLoading(true);
     try {
-      if (emailMode === 'SIGNUP') {
-        if (!emailFullName.trim()) {
-          Alert.alert('Xatolik', 'Iltimos, ism va familiyangizni kiriting');
-          setIsLoading(false);
-          return;
-        }
-        const res = await api.registerWithEmail({
-          email: cleanEmail,
-          password,
-          fullName: emailFullName.trim(),
-        });
-        await loginWithToken(res.user, res.token);
-        Alert.alert('Muvaffaqiyatli', `Ro'yxatdan o'tdingiz: ${res.user.fullName}`);
-      } else {
-        const res = await api.loginWithEmail({
-          email: cleanEmail,
-          password,
-        });
-        await loginWithToken(res.user, res.token);
-        Alert.alert('Muvaffaqiyatli', `Xush kelibsiz, ${res.user.fullName}!`);
-      }
+      const res = await api.resetEmailPassword({
+        email: email.trim().toLowerCase(),
+        code: emailOtpCode.trim(),
+        newPassword: password,
+      });
+
+      await loginWithToken(res.user, res.token);
+      Alert.alert('Muvaffaqiyatli', 'Parolingiz yangilandi va tizimga kirdingiz!');
       handleClose();
     } catch (err: any) {
-      Alert.alert('Xatolik', err.message || 'Email orqali amalni bajarishda xatolik yuz berdi');
+      Alert.alert('Xatolik', err.message || 'Parolni yangilashda xatolik yuz berdi');
     } finally {
       setIsLoading(false);
     }
@@ -438,9 +574,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
     setStep('PHONE');
     setOtpCode('');
     setDevCode(null);
+    setEmailMode('LOGIN');
     setEmailStep('INPUT');
     setEmailOtpCode('');
     setEmailDevCode(null);
+    setPassword('');
+    setConfirmPassword('');
     onClose();
   };
 
@@ -1062,163 +1201,55 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
             )}
 
             {/* ==================================================== */}
-            {/* METHOD 4: REAL EMAIL OTP (100% FREE SMTP CODE)       */}
+            {/* METHOD 4: EMAIL LOGIN & REGISTRATION                 */}
             {/* ==================================================== */}
             {method === 'EMAIL' && (
               <View style={styles.form}>
-                {/* Mode toggle: Log In vs Sign Up */}
-                <View style={styles.googleModeSwitch}>
-                  <TouchableOpacity
-                    style={[styles.modeBtn, emailMode === 'LOGIN' && styles.modeBtnActive]}
-                    onPress={() => {
-                      setEmailMode('LOGIN');
-                      setEmailStep('INPUT');
-                    }}
-                  >
-                    <Text style={[styles.modeBtnText, emailMode === 'LOGIN' && styles.modeBtnTextActive]}>
-                      {t.loginTab} (Log In)
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.modeBtn, emailMode === 'SIGNUP' && styles.modeBtnActive]}
-                    onPress={() => {
-                      setEmailMode('SIGNUP');
-                      setEmailStep('INPUT');
-                    }}
-                  >
-                    <Text style={[styles.modeBtnText, emailMode === 'SIGNUP' && styles.modeBtnTextActive]}>
-                      {t.registerTab} (Sign Up)
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                {/* Mode toggle: Log In vs Sign Up (hidden when in forgot password) */}
+                {emailMode !== 'FORGOT_PASSWORD' && (
+                  <View style={styles.googleModeSwitch}>
+                    <TouchableOpacity
+                      style={[styles.modeBtn, emailMode === 'LOGIN' && styles.modeBtnActive]}
+                      onPress={() => {
+                        setEmailMode('LOGIN');
+                        setEmailStep('INPUT');
+                        setPassword('');
+                        setConfirmPassword('');
+                      }}
+                    >
+                      <Text style={[styles.modeBtnText, emailMode === 'LOGIN' && styles.modeBtnTextActive]}>
+                        {t.loginTab} (Log In)
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.modeBtn, emailMode === 'SIGNUP' && styles.modeBtnActive]}
+                      onPress={() => {
+                        setEmailMode('SIGNUP');
+                        setEmailStep('INPUT');
+                        setPassword('');
+                        setConfirmPassword('');
+                      }}
+                    >
+                      <Text style={[styles.modeBtnText, emailMode === 'SIGNUP' && styles.modeBtnTextActive]}>
+                        {t.registerTab} (Sign Up)
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
 
-                {emailAuthType === 'OTP' ? (
-                  emailStep === 'INPUT' ? (
-                    <View>
-                      <View style={styles.infoBannerGoogle}>
-                        <Ionicons name="mail-open-outline" size={18} color="#2563EB" />
-                        <Text style={[styles.infoBannerTextGoogle, { color: '#1E40AF' }]}>
-                          {emailMode === 'SIGNUP'
-                            ? "Pochtangizga 6 xonali tasdiqlash kodi yuboriladi. Parol eslab qolish shart emas!"
-                            : "Email manzilingizga bir martalik xavfsiz tasdiqlash kodi yuboriladi."}
-                        </Text>
-                      </View>
-
-                      {emailMode === 'SIGNUP' && (
-                        <View style={{ marginBottom: 14 }}>
-                          <Text style={styles.inputLabel}>{t.fullNamePlaceholder}</Text>
-                          <TextInput
-                            style={styles.textInput}
-                            placeholder="Sardor Aliyev"
-                            placeholderTextColor="#9CA3AF"
-                            value={emailFullName}
-                            onChangeText={setEmailFullName}
-                          />
-                        </View>
-                      )}
-
-                      <Text style={styles.inputLabel}>Elektron Pochta Manzili</Text>
-                      <TextInput
-                        style={styles.textInput}
-                        placeholder="sardor@example.com"
-                        placeholderTextColor="#9CA3AF"
-                        keyboardType="email-address"
-                        autoCapitalize="none"
-                        value={email}
-                        onChangeText={setEmail}
-                      />
-
-                      <TouchableOpacity
-                        style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
-                        onPress={handleSendEmailOtp}
-                        disabled={isLoading}
-                      >
-                        {isLoading ? (
-                          <ActivityIndicator color="#fff" />
-                        ) : (
-                          <Text style={styles.primaryBtnText}>Tasdiqlash Kodini Yuborish</Text>
-                        )}
-                      </TouchableOpacity>
-
-                      <View style={styles.emailMethodToggle}>
-                        <TouchableOpacity onPress={() => setEmailAuthType('PASSWORD')}>
-                          <Text style={styles.emailMethodToggleText}>🔑 Parol bilan kirishni xohlaysizmi?</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  ) : (
-                    <View>
-                      <View style={styles.otpHeader}>
-                        <Text style={styles.otpTargetText}>
-                          Kod yuborildi: <Text style={{ fontWeight: '700', color: '#111827' }}>{email}</Text>
-                        </Text>
-                        <TouchableOpacity onPress={() => setEmailStep('INPUT')}>
-                          <Text style={styles.editPhoneText}>O'zgartirish</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      {emailDevCode && (
-                        <View style={styles.devCodeBadge}>
-                          <Ionicons name="information-circle" size={18} color="#0369A1" />
-                          <Text style={styles.devCodeText}>
-                            Sinov kodi: <Text style={{ fontWeight: '800' }}>{emailDevCode}</Text> (avtomatik kiritildi)
-                          </Text>
-                        </View>
-                      )}
-
-                      <Text style={styles.inputLabel}>Pochtangizga kelgan 6 xonali kod</Text>
-                      <TextInput
-                        style={styles.otpInput}
-                        placeholder="123456"
-                        placeholderTextColor="#9CA3AF"
-                        keyboardType="number-pad"
-                        maxLength={6}
-                        value={emailOtpCode}
-                        onChangeText={setEmailOtpCode}
-                        autoFocus={true}
-                      />
-
-                      <TouchableOpacity
-                        style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
-                        onPress={handleVerifyEmailOtp}
-                        disabled={isLoading}
-                      >
-                        {isLoading ? (
-                          <ActivityIndicator color="#fff" />
-                        ) : (
-                          <Text style={styles.primaryBtnText}>Tasdiqlash va Davom Etish</Text>
-                        )}
-                      </TouchableOpacity>
-
-                      <View style={styles.resendRow}>
-                        {emailCountdown > 0 ? (
-                          <Text style={styles.resendTimerText}>
-                            Qayta yuborish: {emailCountdown}s
-                          </Text>
-                        ) : (
-                          <TouchableOpacity onPress={handleSendEmailOtp}>
-                            <Text style={styles.resendLinkText}>Kodni qayta yuborish</Text>
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    </View>
-                  )
-                ) : (
+                {/* ---------------------------------------------------- */}
+                {/* 1. LOG IN MODE: Email + Password (NO verification code) */}
+                {/* ---------------------------------------------------- */}
+                {emailMode === 'LOGIN' && (
                   <View>
-                    {emailMode === 'SIGNUP' && (
-                      <View style={{ marginBottom: 14 }}>
-                        <Text style={styles.inputLabel}>{t.fullNamePlaceholder}</Text>
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="Sardor Aliyev"
-                          placeholderTextColor="#9CA3AF"
-                          value={emailFullName}
-                          onChangeText={setEmailFullName}
-                        />
-                      </View>
-                    )}
+                    <View style={styles.infoBannerEmail}>
+                      <Ionicons name="mail-outline" size={18} color="#2563EB" />
+                      <Text style={styles.infoBannerTextEmail}>
+                        Email manzilingiz va parolingiz orqali kiring. Tasdiqlash kodi talab qilinmaydi.
+                      </Text>
+                    </View>
 
-                    <Text style={styles.inputLabel}>Email Manzil</Text>
+                    <Text style={styles.inputLabel}>Elektron Pochta Manzili</Text>
                     <TextInput
                       style={styles.textInput}
                       placeholder="sardor@example.com"
@@ -1229,11 +1260,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
                       onChangeText={setEmail}
                     />
 
-                    <Text style={[styles.inputLabel, { marginTop: 14 }]}>Parol</Text>
+                    <View style={styles.passwordLabelRow}>
+                      <Text style={styles.inputLabel}>Parol</Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setEmailMode('FORGOT_PASSWORD');
+                          setEmailStep('INPUT');
+                          setPassword('');
+                          setConfirmPassword('');
+                        }}
+                      >
+                        <Text style={styles.forgotPasswordText}>Parolni unutdingizmi?</Text>
+                      </TouchableOpacity>
+                    </View>
+
                     <View style={styles.passwordContainer}>
                       <TextInput
                         style={styles.passwordInput}
-                        placeholder="Kamida 6 ta belgi"
+                        placeholder="Parolingizni kiriting"
                         placeholderTextColor="#9CA3AF"
                         secureTextEntry={!showPassword}
                         value={password}
@@ -1253,23 +1297,421 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
 
                     <TouchableOpacity
                       style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
-                      onPress={handleEmailPasswordAuth}
+                      onPress={handleEmailLogin}
                       disabled={isLoading}
                     >
                       {isLoading ? (
                         <ActivityIndicator color="#fff" />
                       ) : (
-                        <Text style={styles.primaryBtnText}>
-                          {emailMode === 'LOGIN' ? 'Tizimga Kirish' : "Ro'yxatdan O'tish"}
-                        </Text>
+                        <View style={styles.btnContentRow}>
+                          <Ionicons name="log-in-outline" size={18} color="#fff" />
+                          <Text style={styles.primaryBtnText}>Tizimga Kirish</Text>
+                        </View>
                       )}
                     </TouchableOpacity>
 
-                    <View style={styles.emailMethodToggle}>
-                      <TouchableOpacity onPress={() => setEmailAuthType('OTP')}>
-                        <Text style={styles.emailMethodToggleText}>📩 Parolsiz Email Kod (OTP) orqali kirish</Text>
+                    <View style={styles.emailSwitchFooter}>
+                      <Text style={styles.emailSwitchFooterText}>Hali hisobingiz yo'qmi?</Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setEmailMode('SIGNUP');
+                          setEmailStep('INPUT');
+                          setPassword('');
+                          setConfirmPassword('');
+                        }}
+                      >
+                        <Text style={styles.emailSwitchFooterLink}>Ro'yxatdan o'tish (Sign Up)</Text>
                       </TouchableOpacity>
                     </View>
+                  </View>
+                )}
+
+                {/* ---------------------------------------------------- */}
+                {/* 2. SIGN UP MODE: 3 Steps                             */}
+                {/* Step 1: Input Name & Email -> Send OTP               */}
+                {/* Step 2: Verification Code is entered                 */}
+                {/* Step 3: Password is created & Registration finalized */}
+                {/* ---------------------------------------------------- */}
+                {emailMode === 'SIGNUP' && (
+                  <View>
+                    {/* Step indicator */}
+                    <View style={styles.stepIndicatorRow}>
+                      <View style={[styles.stepBadge, emailStep === 'INPUT' && styles.stepBadgeActive]}>
+                        <Text style={[styles.stepBadgeText, emailStep === 'INPUT' && styles.stepBadgeTextActive]}>
+                          1. Ma'lumotlar
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={12} color="#9CA3AF" />
+                      <View style={[styles.stepBadge, emailStep === 'OTP' && styles.stepBadgeActive]}>
+                        <Text style={[styles.stepBadgeText, emailStep === 'OTP' && styles.stepBadgeTextActive]}>
+                          2. Kodni tasdiqlash
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={12} color="#9CA3AF" />
+                      <View style={[styles.stepBadge, emailStep === 'PASSWORD' && styles.stepBadgeActive]}>
+                        <Text style={[styles.stepBadgeText, emailStep === 'PASSWORD' && styles.stepBadgeTextActive]}>
+                          3. Parol yaratish
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Step 1: Input details */}
+                    {emailStep === 'INPUT' && (
+                      <View>
+                        <View style={styles.infoBannerEmail}>
+                          <Ionicons name="shield-checkmark-outline" size={18} color="#2563EB" />
+                          <Text style={styles.infoBannerTextEmail}>
+                            Pochtanggizga 6 xonali tasdiqlash kodi yuboriladi, kod tasdiqlangach yangi parol yaratasiz.
+                          </Text>
+                        </View>
+
+                        <Text style={styles.inputLabel}>Ism va Familiyangiz</Text>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="Masalan: Sardor Aliyev"
+                          placeholderTextColor="#9CA3AF"
+                          value={emailFullName}
+                          onChangeText={setEmailFullName}
+                        />
+
+                        <Text style={[styles.inputLabel, { marginTop: 14 }]}>Elektron Pochta Manzili</Text>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="sardor@example.com"
+                          placeholderTextColor="#9CA3AF"
+                          keyboardType="email-address"
+                          autoCapitalize="none"
+                          value={email}
+                          onChangeText={setEmail}
+                        />
+
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
+                          onPress={handleSendSignupOtp}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <View style={styles.btnContentRow}>
+                              <Ionicons name="paper-plane-outline" size={18} color="#fff" />
+                              <Text style={styles.primaryBtnText}>Tasdiqlash Kodini Yuborish</Text>
+                            </View>
+                          )}
+                        </TouchableOpacity>
+
+                        <View style={styles.emailSwitchFooter}>
+                          <Text style={styles.emailSwitchFooterText}>Hisobingiz bormi?</Text>
+                          <TouchableOpacity
+                            onPress={() => {
+                              setEmailMode('LOGIN');
+                              setEmailStep('INPUT');
+                            }}
+                          >
+                            <Text style={styles.emailSwitchFooterLink}>Tizimga kirish (Log In)</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+
+                    {/* Step 2: Verification code is entered */}
+                    {emailStep === 'OTP' && (
+                      <View>
+                        <View style={styles.otpHeader}>
+                          <Text style={styles.otpTargetText}>
+                            Kod yuborildi: <Text style={{ fontWeight: '700', color: '#111827' }}>{email}</Text>
+                          </Text>
+                          <TouchableOpacity onPress={() => setEmailStep('INPUT')}>
+                            <Text style={styles.editPhoneText}>O'zgartirish</Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        {emailDevCode && (
+                          <View style={styles.devCodeBadge}>
+                            <Ionicons name="information-circle" size={18} color="#0369A1" />
+                            <Text style={styles.devCodeText}>
+                              Sinov kodi: <Text style={{ fontWeight: '800' }}>{emailDevCode}</Text> (avtomatik kiritildi)
+                            </Text>
+                          </View>
+                        )}
+
+                        <Text style={styles.inputLabel}>Pochtanggizga kelgan 6 xonali kod</Text>
+                        <TextInput
+                          style={styles.otpInput}
+                          placeholder="123456"
+                          placeholderTextColor="#9CA3AF"
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          value={emailOtpCode}
+                          onChangeText={setEmailOtpCode}
+                          autoFocus={true}
+                        />
+
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
+                          onPress={handleVerifySignupOtp}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <View style={styles.btnContentRow}>
+                              <Ionicons name="checkmark-circle-outline" size={18} color="#fff" />
+                              <Text style={styles.primaryBtnText}>Kodni Tasdiqlash</Text>
+                            </View>
+                          )}
+                        </TouchableOpacity>
+
+                        <View style={styles.resendRow}>
+                          {emailCountdown > 0 ? (
+                            <Text style={styles.resendTimerText}>
+                              Qayta yuborish: {emailCountdown}s
+                            </Text>
+                          ) : (
+                            <TouchableOpacity onPress={handleSendSignupOtp}>
+                              <Text style={styles.resendLinkText}>Kodni qayta yuborish</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      </View>
+                    )}
+
+                    {/* Step 3: Password is created */}
+                    {emailStep === 'PASSWORD' && (
+                      <View>
+                        <View style={styles.infoBannerSuccess}>
+                          <Ionicons name="checkmark-circle" size={18} color="#16A34A" />
+                          <Text style={styles.infoBannerTextSuccess}>
+                            Email tasdiqlandi! Endi hisobingiz uchun yangi parol yarating. Keyingi safar ushbu parol bilan kiring.
+                          </Text>
+                        </View>
+
+                        <Text style={styles.inputLabel}>Yangi Parol (kamida 6 ta belgi)</Text>
+                        <View style={styles.passwordContainer}>
+                          <TextInput
+                            style={styles.passwordInput}
+                            placeholder="Kamida 6 ta belgi"
+                            placeholderTextColor="#9CA3AF"
+                            secureTextEntry={!showPassword}
+                            value={password}
+                            onChangeText={setPassword}
+                          />
+                          <TouchableOpacity
+                            onPress={() => setShowPassword(!showPassword)}
+                            style={styles.eyeBtn}
+                          >
+                            <Ionicons
+                              name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                              size={20}
+                              color="#6B7280"
+                            />
+                          </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.inputLabel, { marginTop: 14 }]}>Parolni Qayta Kiriting</Text>
+                        <View style={styles.passwordContainer}>
+                          <TextInput
+                            style={styles.passwordInput}
+                            placeholder="Parolni qayta tasdiqlang"
+                            placeholderTextColor="#9CA3AF"
+                            secureTextEntry={!showConfirmPassword}
+                            value={confirmPassword}
+                            onChangeText={setConfirmPassword}
+                          />
+                          <TouchableOpacity
+                            onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+                            style={styles.eyeBtn}
+                          >
+                            <Ionicons
+                              name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                              size={20}
+                              color="#6B7280"
+                            />
+                          </TouchableOpacity>
+                        </View>
+
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
+                          onPress={handleCompleteSignup}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <View style={styles.btnContentRow}>
+                              <Ionicons name="shield-checkmark" size={18} color="#fff" />
+                              <Text style={styles.primaryBtnText}>Ro'yxatdan O'tishni Yakunlash</Text>
+                            </View>
+                          )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={{ alignSelf: 'center', marginTop: 14, padding: 6 }}
+                          onPress={() => setEmailStep('OTP')}
+                        >
+                          <Text style={styles.resendLinkText}>← Kodni o'zgartirish</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {/* ---------------------------------------------------- */}
+                {/* 3. FORGOT PASSWORD MODE                              */}
+                {/* ---------------------------------------------------- */}
+                {emailMode === 'FORGOT_PASSWORD' && (
+                  <View>
+                    <View style={styles.infoBannerEmail}>
+                      <Ionicons name="key-outline" size={18} color="#2563EB" />
+                      <Text style={styles.infoBannerTextEmail}>
+                        Parolni tiklash: Emailingizga tasdiqlash kodi yuboriladi va yangi parol o'rnatasiz.
+                      </Text>
+                    </View>
+
+                    {emailStep === 'INPUT' && (
+                      <View>
+                        <Text style={styles.inputLabel}>Elektron Pochta Manzili</Text>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="sardor@example.com"
+                          placeholderTextColor="#9CA3AF"
+                          keyboardType="email-address"
+                          autoCapitalize="none"
+                          value={email}
+                          onChangeText={setEmail}
+                        />
+
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
+                          onPress={handleSendForgotPasswordOtp}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <Text style={styles.primaryBtnText}>Tiklash Kodini Yuborish</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    )}
+
+                    {emailStep === 'OTP' && (
+                      <View>
+                        <View style={styles.otpHeader}>
+                          <Text style={styles.otpTargetText}>
+                            Kod yuborildi: <Text style={{ fontWeight: '700', color: '#111827' }}>{email}</Text>
+                          </Text>
+                          <TouchableOpacity onPress={() => setEmailStep('INPUT')}>
+                            <Text style={styles.editPhoneText}>O'zgartirish</Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        {emailDevCode && (
+                          <View style={styles.devCodeBadge}>
+                            <Ionicons name="information-circle" size={18} color="#0369A1" />
+                            <Text style={styles.devCodeText}>
+                              Sinov kodi: <Text style={{ fontWeight: '800' }}>{emailDevCode}</Text>
+                            </Text>
+                          </View>
+                        )}
+
+                        <Text style={styles.inputLabel}>Pochtanggizga kelgan 6 xonali kod</Text>
+                        <TextInput
+                          style={styles.otpInput}
+                          placeholder="123456"
+                          placeholderTextColor="#9CA3AF"
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          value={emailOtpCode}
+                          onChangeText={setEmailOtpCode}
+                          autoFocus={true}
+                        />
+
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
+                          onPress={handleVerifyForgotPasswordOtp}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <Text style={styles.primaryBtnText}>Kodni Tasdiqlash</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    )}
+
+                    {emailStep === 'PASSWORD' && (
+                      <View>
+                        <Text style={styles.inputLabel}>Yangi Parol</Text>
+                        <View style={styles.passwordContainer}>
+                          <TextInput
+                            style={styles.passwordInput}
+                            placeholder="Kamida 6 ta belgi"
+                            placeholderTextColor="#9CA3AF"
+                            secureTextEntry={!showPassword}
+                            value={password}
+                            onChangeText={setPassword}
+                          />
+                          <TouchableOpacity
+                            onPress={() => setShowPassword(!showPassword)}
+                            style={styles.eyeBtn}
+                          >
+                            <Ionicons
+                              name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                              size={20}
+                              color="#6B7280"
+                            />
+                          </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.inputLabel, { marginTop: 14 }]}>Yangi Parolni Qayta Kiriting</Text>
+                        <View style={styles.passwordContainer}>
+                          <TextInput
+                            style={styles.passwordInput}
+                            placeholder="Parolni qayta tasdiqlang"
+                            placeholderTextColor="#9CA3AF"
+                            secureTextEntry={!showConfirmPassword}
+                            value={confirmPassword}
+                            onChangeText={setConfirmPassword}
+                          />
+                          <TouchableOpacity
+                            onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+                            style={styles.eyeBtn}
+                          >
+                            <Ionicons
+                              name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                              size={20}
+                              color="#6B7280"
+                            />
+                          </TouchableOpacity>
+                        </View>
+
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, isLoading && { opacity: 0.7 }]}
+                          onPress={handleResetPasswordSubmit}
+                          disabled={isLoading}
+                        >
+                          {isLoading ? (
+                            <ActivityIndicator color="#fff" />
+                          ) : (
+                            <Text style={styles.primaryBtnText}>Yangi Parolni Saqlash</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    )}
+
+                    <TouchableOpacity
+                      style={{ alignSelf: 'center', marginTop: 18, padding: 6 }}
+                      onPress={() => {
+                        setEmailMode('LOGIN');
+                        setEmailStep('INPUT');
+                        setPassword('');
+                        setConfirmPassword('');
+                      }}
+                    >
+                      <Text style={styles.resendLinkText}>← Kirish oynasiga qaytish</Text>
+                    </TouchableOpacity>
                   </View>
                 )}
               </View>
@@ -2012,6 +2454,101 @@ const styles = StyleSheet.create({
     letterSpacing: 8,
     backgroundColor: THEME.colors.primaryTint,
     color: '#111827',
+  },
+  infoBannerEmail: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 16,
+    gap: 10,
+  },
+  infoBannerTextEmail: {
+    flex: 1,
+    fontSize: 12,
+    color: '#1E40AF',
+    lineHeight: 17,
+    fontWeight: '500',
+  },
+  infoBannerSuccess: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 16,
+    gap: 10,
+  },
+  infoBannerTextSuccess: {
+    flex: 1,
+    fontSize: 12,
+    color: '#15803D',
+    lineHeight: 17,
+    fontWeight: '500',
+  },
+  passwordLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 14,
+    marginBottom: 6,
+  },
+  forgotPasswordText: {
+    fontSize: 12,
+    color: THEME.colors.primary,
+    fontWeight: '600',
+  },
+  btnContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  emailSwitchFooter: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 18,
+    gap: 6,
+  },
+  emailSwitchFooterText: {
+    fontSize: 13,
+    color: '#6B7280',
+  },
+  emailSwitchFooterLink: {
+    fontSize: 13,
+    color: THEME.colors.primary,
+    fontWeight: '700',
+  },
+  stepIndicatorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+    gap: 6,
+  },
+  stepBadge: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+  },
+  stepBadgeActive: {
+    backgroundColor: THEME.colors.primary,
+  },
+  stepBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6B7280',
+  },
+  stepBadgeTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   resendRow: {
     alignItems: 'center',

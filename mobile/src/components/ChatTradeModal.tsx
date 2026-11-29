@@ -21,10 +21,12 @@ import { ConfirmModal } from './ConfirmModal';
 import { ReviewModal } from './ReviewModal';
 import { PaymentModal } from './PaymentModal';
 import { formatPrice } from '../utils/formatters';
+import { WebModalFrame } from './WebModalFrame';
 
 interface ChatTradeModalProps {
   tradeId: string | null;
   visible: boolean;
+  refreshTrigger?: number;
   onClose: () => void;
   onOpenReport: (tradeSessionId: string) => void;
 }
@@ -32,15 +34,18 @@ interface ChatTradeModalProps {
 export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
   tradeId,
   visible,
+  refreshTrigger = 0,
   onClose,
   onOpenReport,
 }) => {
-  const { currentUser } = useAuth();
+  const { currentUser, refreshCurrentUser } = useAuth();
   const [trade, setTrade] = useState<TradeSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isActionLoading, setIsActionLoading] = useState(false);
+  const [editPriceVisible, setEditPriceVisible] = useState(false);
+  const [newPriceInput, setNewPriceInput] = useState('');
 
   // Dialog & Review states
   const [confirmConfig, setConfirmConfig] = useState<{
@@ -81,6 +86,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
 
   useEffect(() => {
     if (visible && tradeId) {
+      setIsLoading(true);
       loadTradeData();
 
       // Connect socket
@@ -90,16 +96,18 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
       socket.emit('join_trade', tradeId);
 
       socket.on('new_message', (msg: ChatMessage) => {
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 100);
       });
 
       socket.on('trade_status_updated', () => {
         loadTradeData();
+        refreshCurrentUser();
       });
 
       socket.on('trade_status_changed', () => {
         loadTradeData();
+        refreshCurrentUser();
       });
 
       return () => {
@@ -107,7 +115,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
         socket.disconnect();
       };
     }
-  }, [visible, tradeId, currentUser]);
+  }, [visible, tradeId, currentUser?.id, refreshTrigger]);
 
   const handleSendMessage = () => {
     if (!inputText.trim() || !socketRef.current || !tradeId || !currentUser) return;
@@ -141,10 +149,11 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
           .receiveTrade(trade.id, currentUser.id)
           .then(() => {
             loadTradeData();
+            refreshCurrentUser();
             // Automatically prompt verified review
             setTimeout(() => setReviewModalVisible(true), 600);
           })
-          .catch((err) => alert(`Confirmation failed: ${err.message}`))
+          .catch((err) => Alert.alert('Tasdiqlash xatosi', err.message))
           .finally(() => setIsActionLoading(false));
       },
     });
@@ -166,6 +175,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
           .withdrawTrade(trade.id, currentUser.id)
           .then(() => {
             loadTradeData();
+            refreshCurrentUser();
           })
           .catch((err) => Alert.alert('Withdrawal Failed', err.message))
           .finally(() => setIsActionLoading(false));
@@ -196,6 +206,45 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
     });
   };
 
+  const handleUpdatePrice = async () => {
+    if (!trade) return;
+    const parsed = parseFloat(newPriceInput.replace(/[^\d.]/g, ''));
+    if (isNaN(parsed) || parsed <= 0) {
+      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri narx kiriting.');
+      return;
+    }
+    setIsActionLoading(true);
+    try {
+      await api.updateTradePrice(trade.id, parsed);
+      setEditPriceVisible(false);
+      loadTradeData();
+    } catch (err: any) {
+      Alert.alert('Xatolik', err.message);
+    } finally {
+      setIsActionLoading(false);
+    }
+  };
+
+  const handleCancelNegotiation = () => {
+    if (!trade) return;
+    setConfirmConfig({
+      visible: true,
+      title: 'Savdoni Bekor Qilish',
+      message: 'Haqiqatan ham ushbu savdo suhbatini bekor qilmoqchimisiz?',
+      confirmText: 'Bekor Qilish',
+      type: 'danger',
+      onConfirm: () => {
+        setConfirmConfig((prev) => ({ ...prev, visible: false }));
+        setIsActionLoading(true);
+        api
+          .cancelTrade(trade.id)
+          .then(() => loadTradeData())
+          .catch((err) => Alert.alert('Xatolik', err.message))
+          .finally(() => setIsActionLoading(false));
+      },
+    });
+  };
+
   if (!visible || !tradeId) return null;
 
   const isBuyer = currentUser?.id === trade?.buyerId;
@@ -204,6 +253,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <WebModalFrame>
       <View style={styles.container}>
         {/* Top Chat Bar */}
         <View style={styles.topBar}>
@@ -281,7 +331,36 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
                 </Text>
                 <Text style={styles.productPrice}>Kelishilgan narx: {formatPrice(trade?.agreedPrice)}</Text>
               </View>
+              {trade?.status === 'NEGOTIATING' && (isBuyer || isSeller) && (
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <TouchableOpacity
+                    style={{ backgroundColor: THEME.colors.primaryTint, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 }}
+                    onPress={() => {
+                      setNewPriceInput(String(Math.round(trade.agreedPrice)));
+                      setEditPriceVisible(true);
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: THEME.colors.primary }}>Narx</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 }}
+                    onPress={handleCancelNegotiation}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: THEME.colors.alertRed }}>Bekor</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
+
+            {/* Auto-release notice when shipped */}
+            {trade?.status === 'MONEY_IN_SAFE_HOLD' && trade?.shippedAt && trade?.autoReleaseAt && (
+              <View style={{ marginHorizontal: 12, marginTop: 6, backgroundColor: '#EFF6FF', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="time-outline" size={14} color={THEME.colors.primary} />
+                <Text style={{ fontSize: 11, color: '#1E40AF', fontWeight: '600', flex: 1 }}>
+                  Avto-to'lov muddati: {new Date(trade.autoReleaseAt).toLocaleString()}
+                </Text>
+              </View>
+            )}
 
             {/* In-Trade Action Bar */}
             <View style={styles.actionDock}>
@@ -356,6 +435,17 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
                     </TouchableOpacity>
                   )}
                 </View>
+              )}
+
+              {/* If Completed and user hasn't reviewed yet */}
+              {trade?.status === 'COMPLETED' && (isBuyer || isSeller) && !trade?.review && (
+                <TouchableOpacity
+                  style={[styles.actionBtn, { backgroundColor: THEME.colors.vipGold }]}
+                  onPress={() => setReviewModalVisible(true)}
+                >
+                  <Ionicons name="star" size={16} color="#FFF" />
+                  <Text style={styles.actionBtnText}>Hamkor Haqida Sharh Qoldirish</Text>
+                </TouchableOpacity>
               )}
             </View>
 
@@ -468,9 +558,43 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
           onClose={() => setPaymentModalVisible(false)}
           onPaymentSuccess={() => {
             loadTradeData();
+            refreshCurrentUser();
           }}
         />
+
+        {/* Edit Negotiated Price Modal */}
+        <Modal visible={editPriceVisible} transparent animationType="fade" onRequestClose={() => setEditPriceVisible(false)}>
+          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+            <View style={{ width: '100%', maxWidth: 340, backgroundColor: '#FFF', borderRadius: 16, padding: 18 }}>
+              <Text style={{ fontSize: 16, fontWeight: '800', color: THEME.colors.textPrimary, marginBottom: 6 }}>
+                Kelishilgan Narxni O'zgartirish
+              </Text>
+              <TextInput
+                style={{ borderWidth: 1, borderColor: THEME.colors.borderMedium, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 18, fontWeight: '700', marginVertical: 10 }}
+                keyboardType="numeric"
+                value={newPriceInput}
+                onChangeText={setNewPriceInput}
+                placeholder="Narx (so'm)"
+              />
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                <TouchableOpacity
+                  style={{ flex: 1, height: 42, borderRadius: 10, backgroundColor: '#F1F5F9', justifyContent: 'center', alignItems: 'center' }}
+                  onPress={() => setEditPriceVisible(false)}
+                >
+                  <Text style={{ fontWeight: '700', color: THEME.colors.textSecondary }}>Bekor</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ flex: 1, height: 42, borderRadius: 10, backgroundColor: THEME.colors.primary, justifyContent: 'center', alignItems: 'center' }}
+                  onPress={handleUpdatePrice}
+                >
+                  <Text style={{ fontWeight: '700', color: '#FFF' }}>Saqlash</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
+      </WebModalFrame>
     </Modal>
   );
 };

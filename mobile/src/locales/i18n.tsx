@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState } from 'react';
+import { Platform } from 'react-native';
 
 export type Language = 'uz' | 'ru' | 'en';
+const STORAGE_KEY_LANG = 'trusttag_lang';
 
 export const TRANSLATIONS = {
   uz: {
@@ -86,6 +88,42 @@ export const TRANSLATIONS = {
     noProductsListed: 'Siz hali e\'lon joylashtirmagansiz',
     chatsForThisProduct: 'Ushbu mahsulot bo\'yicha xabarlar',
     noChatsForProduct: 'Ushbu mahsulotga hali xabarlar yo\'q',
+    tabMarket: 'Bozor',
+    tabChats: 'Chatlar',
+    tabSell: 'Sotish',
+    tabWallet: 'Hamyon',
+    tabProfile: 'Profil',
+    filterAll: 'Barchasi',
+    filterPhysical: 'Jismoniy',
+    filterDigital: 'Onlayn',
+    filterBtn: 'Filtr',
+    sortNewest: 'Saralash',
+    sortPriceAsc: 'Arzon → Qimmat',
+    sortPriceDesc: 'Qimmat → Arzon',
+    feedHeading: 'Tavsiya etilgan mahsulotlar',
+    seeAll: 'Barchasi →',
+    loadingProducts: 'Hududingizga mos mahsulotlar qidirilmoqda...',
+    noMatchingTitle: 'Mos mahsulot topilmadi',
+    noMatchingSub: 'Hudud filtrini tozalab ko\'ring yoki "Butun O\'zbekiston" ni tanlang.',
+    wholeCountry: 'Butun O\'zbekiston',
+    instantOnline: 'Onlayn yetkazish',
+    localDelivery: 'Mahalliy hudud',
+    safeTradesLabel: 'Xavfsiz savdo',
+    catElectronics: 'Elektronika',
+    catLaptops: 'Noutbuklar',
+    catGaming: 'O\'yinlar',
+    catHome: 'Uy jihozlari',
+    catFashion: 'Kiyim',
+    catPhones: 'Telefonlar',
+    catMotors: 'Avto',
+    catDigital: 'Raqamli',
+    catAll: 'Barchasi',
+    editProfile: 'Profilni Tahrirlash',
+    editProduct: 'Tahrirlash',
+    deleteProduct: 'O\'chirish',
+    sellerProfile: 'Sotuvchi Profili',
+    signInRequired: 'Davom etish uchun tizimga kiring',
+    signInBtn: 'Kirish',
   },
   ru: {
     appName: 'TrustTag',
@@ -170,6 +208,42 @@ export const TRANSLATIONS = {
     noProductsListed: 'Вы еще не разместили товары',
     chatsForThisProduct: 'Сообщения по этому товару',
     noChatsForProduct: 'По этому товару пока нет сообщений',
+    tabMarket: 'Рынок',
+    tabChats: 'Чаты',
+    tabSell: 'Продать',
+    tabWallet: 'Кошелек',
+    tabProfile: 'Профиль',
+    filterAll: 'Все',
+    filterPhysical: 'Физические',
+    filterDigital: 'Онлайн',
+    filterBtn: 'Фильтр',
+    sortNewest: 'Сортировка',
+    sortPriceAsc: 'Дешевле → Дороже',
+    sortPriceDesc: 'Дороже → Дешевле',
+    feedHeading: 'Рекомендуемые товары',
+    seeAll: 'Смотреть все →',
+    loadingProducts: 'Поиск товаров в вашем регионе...',
+    noMatchingTitle: 'Товары не найдены',
+    noMatchingSub: 'Попробуйте сбросить фильтр локации или выбрать «Весь Узбекистан».',
+    wholeCountry: 'Весь Узбекистан',
+    instantOnline: 'Мгновенно онлайн',
+    localDelivery: 'Местная доставка',
+    safeTradesLabel: 'Безопасных сделок',
+    catElectronics: 'Электроника',
+    catLaptops: 'Ноутбуки',
+    catGaming: 'Игры',
+    catHome: 'Дом',
+    catFashion: 'Одежда',
+    catPhones: 'Телефоны',
+    catMotors: 'Авто',
+    catDigital: 'Цифровые',
+    catAll: 'Все',
+    editProfile: 'Редактировать профиль',
+    editProduct: 'Изменить',
+    deleteProduct: 'Удалить',
+    sellerProfile: 'Профиль продавца',
+    signInRequired: 'Войдите, чтобы продолжить',
+    signInBtn: 'Войти',
   },
   en: {
     appName: 'TrustTag',
@@ -254,6 +328,42 @@ export const TRANSLATIONS = {
     noProductsListed: 'You have not listed any products yet',
     chatsForThisProduct: 'Inquiries for this product',
     noChatsForProduct: 'No inquiries for this product yet',
+    tabMarket: 'Market',
+    tabChats: 'Chats',
+    tabSell: 'Sell',
+    tabWallet: 'Wallet',
+    tabProfile: 'Profile',
+    filterAll: 'All',
+    filterPhysical: 'Physical',
+    filterDigital: 'Digital',
+    filterBtn: 'Filter',
+    sortNewest: 'Sort',
+    sortPriceAsc: 'Low → High',
+    sortPriceDesc: 'High → Low',
+    feedHeading: 'Explore Discovery Feed',
+    seeAll: 'See all →',
+    loadingProducts: 'Finding products matching your location...',
+    noMatchingTitle: 'No matching items found',
+    noMatchingSub: 'Try clearing your location filter or selecting "All Locations".',
+    wholeCountry: 'Whole Country',
+    instantOnline: 'Instant Online',
+    localDelivery: 'Local Area',
+    safeTradesLabel: 'Safe Trades',
+    catElectronics: 'Electronics',
+    catLaptops: 'Laptops',
+    catGaming: 'Gaming',
+    catHome: 'Home',
+    catFashion: 'Fashion',
+    catPhones: 'Phones',
+    catMotors: 'Motors',
+    catDigital: 'Digital',
+    catAll: 'All Items',
+    editProfile: 'Edit Profile',
+    editProduct: 'Edit',
+    deleteProduct: 'Delete',
+    sellerProfile: 'Seller Profile',
+    signInRequired: 'Sign in to continue',
+    signInBtn: 'Sign In',
   },
 };
 
@@ -270,7 +380,20 @@ const LanguageContext = createContext<LanguageContextType>({
 });
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [lang, setLang] = useState<Language>('uz');
+  const [lang, setLangState] = useState<Language>(() => {
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(STORAGE_KEY_LANG) as Language | null;
+      if (saved === 'uz' || saved === 'ru' || saved === 'en') return saved;
+    }
+    return 'uz';
+  });
+
+  const setLang = (newLang: Language) => {
+    setLangState(newLang);
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_LANG, newLang);
+    }
+  };
 
   const value = {
     lang,

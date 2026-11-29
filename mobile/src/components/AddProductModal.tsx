@@ -15,18 +15,22 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { THEME } from '../theme';
+import { Product } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useLocation } from '../context/LocationContext';
 import { api } from '../api/client';
+import { WebModalFrame } from './WebModalFrame';
 
 interface AddProductModalProps {
   visible: boolean;
+  editingProduct?: Product | null;
   onClose: () => void;
   onProductCreated: () => void;
 }
 
 export const AddProductModal: React.FC<AddProductModalProps> = ({
   visible,
+  editingProduct = null,
   onClose,
   onProductCreated,
 }) => {
@@ -58,25 +62,70 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   // Delivery Reach
   const [isWholeCountry, setIsWholeCountry] = useState(true);
   const [selectedReachRegionIds, setSelectedReachRegionIds] = useState<number[]>([regions[0]?.id || 4]);
-
-  // Synchronize when regions load from server
-  useEffect(() => {
-    if (regions && regions.length > 0) {
-      const firstReg = regions[0];
-      setItemRegionId(firstReg.id);
-      setSelectedReachRegionIds([firstReg.id]);
-      if (firstReg.districts && firstReg.districts.length > 0) {
-        setItemDistrictId(firstReg.districts[0].id);
-        if (firstReg.districts[0].cities && firstReg.districts[0].cities.length > 0) {
-          setItemCityId(firstReg.districts[0].cities[0].id);
-        }
-      }
-    }
-  }, [regions]);
   const [deliveryPayer, setDeliveryPayer] = useState<'FREE_DELIVERY' | 'BUYER_PAYS' | 'NEGOTIABLE'>('BUYER_PAYS');
   const [deliveryMethods, setDeliveryMethods] = useState<string[]>(['IN_PERSON_MEETUP', 'COURIER']);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+
+  const resetForm = () => {
+    setTitle('');
+    setDescription('');
+    setCategory('Electronics');
+    setSubcategory('Phones & Tablets');
+    setPrice('');
+    setPricingType('FIXED');
+    setShowPhone(true);
+    setShowEmail(false);
+    setImages(['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600']);
+    setProductType('PHYSICAL');
+    setCondition('LIKE_NEW');
+    setIsWholeCountry(true);
+    setDeliveryPayer('BUYER_PAYS');
+    setDeliveryMethods(['IN_PERSON_MEETUP', 'COURIER']);
+    if (regions && regions.length > 0) {
+      const firstReg = regions[0];
+      setItemRegionId(firstReg.id);
+      setSelectedReachRegionIds([firstReg.id]);
+      if (firstReg.districts?.[0]) {
+        setItemDistrictId(firstReg.districts[0].id);
+        if (firstReg.districts[0].cities?.[0]) {
+          setItemCityId(firstReg.districts[0].cities[0].id);
+        }
+      }
+    }
+  };
+
+  // Prefill when editing or sync defaults when opening
+  useEffect(() => {
+    if (!visible) return;
+    if (editingProduct) {
+      setTitle(editingProduct.title || '');
+      setDescription(editingProduct.description || '');
+      setCategory(editingProduct.category || 'Electronics');
+      setSubcategory(editingProduct.subcategory || 'General');
+      setPrice(String(Math.round(editingProduct.price)));
+      setPricingType(editingProduct.pricingType || 'FIXED');
+      setShowPhone(Boolean(editingProduct.showPhone));
+      setShowEmail(Boolean(editingProduct.showEmail));
+      setImages(editingProduct.images?.length ? editingProduct.images : []);
+      setProductType(editingProduct.productType || 'PHYSICAL');
+      setCondition((editingProduct.condition as any) || 'LIKE_NEW');
+      setIsWholeCountry(editingProduct.deliveryScope !== 'CUSTOM');
+      setDeliveryPayer(editingProduct.deliveryPayer || 'BUYER_PAYS');
+      setDeliveryMethods(editingProduct.deliveryMethods?.length ? editingProduct.deliveryMethods : ['IN_PERSON_MEETUP']);
+      if (editingProduct.itemRegionId) setItemRegionId(editingProduct.itemRegionId);
+      if (editingProduct.itemDistrictId) setItemDistrictId(editingProduct.itemDistrictId);
+      if (editingProduct.itemCityId) setItemCityId(editingProduct.itemCityId);
+      if (editingProduct.deliveryReach?.length) {
+        setSelectedReachRegionIds(
+          editingProduct.deliveryReach.map((r) => r.regionId).filter(Boolean) as number[]
+        );
+      }
+    } else {
+      resetForm();
+    }
+  }, [visible, editingProduct, regions]);
 
   const toggleMethod = (method: string) => {
     if (deliveryMethods.includes(method)) {
@@ -108,14 +157,18 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        for (const asset of result.assets) {
-          try {
-            const uploaded = await api.uploadImage(asset.uri, asset.fileName || 'product.jpg');
-            setImages((prev) => [...prev, uploaded.url]);
-          } catch (uploadErr) {
-            // fallback to asset uri
-            setImages((prev) => [...prev, asset.uri]);
+        setIsUploadingImages(true);
+        try {
+          for (const asset of result.assets) {
+            try {
+              const uploaded = await api.uploadImage(asset.uri, asset.fileName || 'product.jpg');
+              setImages((prev) => [...prev, uploaded.url]);
+            } catch (uploadErr) {
+              Alert.alert('Rasm yuklash xatosi', 'Rasm serverga yuklanmadi.');
+            }
           }
+        } finally {
+          setIsUploadingImages(false);
         }
       }
     } catch (err: any) {
@@ -128,13 +181,14 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   };
 
   const handleCreate = async () => {
-    if (!title.trim() || !description.trim() || !price) {
-      Alert.alert('Diqqat', 'Iltimos, sarlavha, tavsif va narxni to\'ldiring.');
+    const cleanedPrice = parseFloat(price.replace(/[^\d.]/g, ''));
+    if (!title.trim() || !description.trim() || isNaN(cleanedPrice) || cleanedPrice <= 0) {
+      Alert.alert('Diqqat', 'Iltimos, sarlavha, tavsif va to\'g\'ri narxni kiriting.');
       return;
     }
 
     if (!currentUser) {
-      Alert.alert('Diqqat', 'Iltimos, avval tizimga kiring yoki foydalanuvchini tanlang.');
+      Alert.alert('Diqqat', 'Iltimos, avval tizimga kiring.');
       return;
     }
 
@@ -148,7 +202,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         subcategory,
         productType,
         condition: productType === 'PHYSICAL' ? condition : null,
-        price: parseFloat(price),
+        price: cleanedPrice,
         pricingType,
         showPhone,
         showEmail,
@@ -174,35 +228,47 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         payload.itemCityId = itemCityId;
       }
 
-      await api.createProduct(payload);
-      Alert.alert('Muvaffaqiyatli', 'E\'lon muvaffaqiyatli joylashtirildi!');
+      if (editingProduct) {
+        await api.updateProduct(editingProduct.id, payload);
+        Alert.alert('Muvaffaqiyatli', 'E\'lon muvaffaqiyatli yangilandi!');
+      } else {
+        await api.createProduct(payload);
+        Alert.alert('Muvaffaqiyatli', 'E\'lon muvaffaqiyatli joylashtirildi!');
+        resetForm();
+      }
       onProductCreated();
       onClose();
     } catch (err: any) {
-      Alert.alert('Xatolik', `E'lon yaratib bo'lmadi: ${err.message}`);
+      Alert.alert('Xatolik', `E'lonni saqlab bo'lmadi: ${err.message}`);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const selectedRegionObj = regions.find((r) => r.id === itemRegionId);
+  const availableDistricts = selectedRegionObj?.districts || [];
+  const selectedDistrictObj = availableDistricts.find((d) => d.id === itemDistrictId);
+  const availableCities = selectedDistrictObj?.cities || [];
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <WebModalFrame>
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Ionicons name="close" size={24} color={THEME.colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Post New Listing</Text>
+          <Text style={styles.headerTitle}>{editingProduct ? 'E\'lonni Tahrirlash' : 'Yangi E\'lon Berish'}</Text>
           <TouchableOpacity
-            style={[styles.postButton, isSubmitting && { opacity: 0.6 }]}
+            style={[styles.postButton, (isSubmitting || isUploadingImages) && { opacity: 0.6 }]}
             onPress={handleCreate}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploadingImages}
           >
             {isSubmitting ? (
               <ActivityIndicator size="small" color="#FFF" />
             ) : (
-              <Text style={styles.postButtonText}>Publish</Text>
+              <Text style={styles.postButtonText}>{editingProduct ? 'Saqlash' : 'Joylashtirish'}</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -251,9 +317,15 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
             {/* Photos Uploader */}
             <Text style={styles.inputLabel}>Product Photos (Main cover + Additional)</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photoList}>
-              <TouchableOpacity style={styles.addPhotoBox} onPress={handlePickImage}>
-                <Ionicons name="camera-outline" size={24} color={THEME.colors.primary} />
-                <Text style={styles.addPhotoText}>+ Photos</Text>
+              <TouchableOpacity style={styles.addPhotoBox} onPress={handlePickImage} disabled={isUploadingImages}>
+                {isUploadingImages ? (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                ) : (
+                  <>
+                    <Ionicons name="camera-outline" size={24} color={THEME.colors.primary} />
+                    <Text style={styles.addPhotoText}>+ Photos</Text>
+                  </>
+                )}
               </TouchableOpacity>
               {images.map((uri, idx) => (
                 <View key={idx} style={styles.uploadedPhotoBox}>
@@ -368,7 +440,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <Text style={styles.sectionTitle}>3. Smart Location & Delivery Reach</Text>
 
               {/* Where item is right now */}
-              <Text style={styles.inputLabel}>Where is the item right now? (For Meetups)</Text>
+              <Text style={styles.inputLabel}>Viloyat / Shahar (Uchrashuv uchun)</Text>
               <View style={styles.locationSelectorRow}>
                 {regions.map((reg) => (
                   <TouchableOpacity
@@ -392,6 +464,53 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   </TouchableOpacity>
                 ))}
               </View>
+
+              {availableDistricts.length > 0 && (
+                <>
+                  <Text style={styles.inputLabel}>Tuman</Text>
+                  <View style={styles.locationSelectorRow}>
+                    {availableDistricts.map((dist) => (
+                      <TouchableOpacity
+                        key={dist.id}
+                        style={[styles.locationChip, itemDistrictId === dist.id && styles.locationChipActive]}
+                        onPress={() => {
+                          setItemDistrictId(dist.id);
+                          if (dist.cities?.[0]) {
+                            setItemCityId(dist.cities[0].id);
+                          }
+                        }}
+                      >
+                        <Text
+                          style={[styles.locationChipText, itemDistrictId === dist.id && styles.locationChipTextActive]}
+                        >
+                          {dist.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
+
+              {availableCities.length > 0 && (
+                <>
+                  <Text style={styles.inputLabel}>Hudud / Manzil</Text>
+                  <View style={styles.locationSelectorRow}>
+                    {availableCities.map((city) => (
+                      <TouchableOpacity
+                        key={city.id}
+                        style={[styles.locationChip, itemCityId === city.id && styles.locationChipActive]}
+                        onPress={() => setItemCityId(city.id)}
+                      >
+                        <Text
+                          style={[styles.locationChipText, itemCityId === city.id && styles.locationChipTextActive]}
+                        >
+                          {city.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
 
               {/* Delivery Reach Mode */}
               <Text style={styles.inputLabel}>Where can you deliver or send this item?</Text>
@@ -516,6 +635,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
           <View style={{ height: 100 }} />
         </ScrollView>
       </View>
+      </WebModalFrame>
     </Modal>
   );
 };

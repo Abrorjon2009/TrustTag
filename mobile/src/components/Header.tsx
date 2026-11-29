@@ -1,18 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Image, Modal, FlatList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { useAuth } from '../context/AuthContext';
 import { useLocation } from '../context/LocationContext';
-import { api } from '../api/client';
+import { api, SOCKET_URL } from '../api/client';
+import { io } from 'socket.io-client';
+import { useTranslation } from '../locales/i18n';
 
 interface HeaderProps {
   onOpenLocationPicker: () => void;
   onOpenWallet?: () => void;
   onOpenAdmin: () => void;
   onOpenNotifications: () => void;
-  onOpenChats?: () => void;
   onOpenAuth?: () => void;
+  notificationRefreshKey?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -20,25 +22,45 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenWallet,
   onOpenAdmin,
   onOpenNotifications,
-  onOpenChats,
   onOpenAuth,
+  notificationRefreshKey = 0,
 }) => {
   const { currentUser, users, switchUser, logout } = useAuth();
   const { displayLocationName } = useLocation();
+  const { t } = useTranslation();
   const [userDropdownVisible, setUserDropdownVisible] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
-  useEffect(() => {
-    if (currentUser) {
-      api.getNotifications(currentUser.id)
-        .then((res) => setUnreadCount(res.unreadCount || 0))
-        .catch(() => {});
+  const fetchUnreadCount = useCallback(() => {
+    if (!currentUser) {
+      setUnreadCount(0);
+      return;
     }
+    api.getNotifications(currentUser.id)
+      .then((res) => setUnreadCount(res.unreadCount || 0))
+      .catch(() => {});
   }, [currentUser]);
+
+  useEffect(() => {
+    fetchUnreadCount();
+  }, [fetchUnreadCount, notificationRefreshKey]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const socket = io(SOCKET_URL);
+    socket.emit('join_user', currentUser.id);
+    socket.on('notification', () => {
+      fetchUnreadCount();
+    });
+    return () => {
+      socket.emit('leave_user', currentUser.id);
+      socket.disconnect();
+    };
+  }, [currentUser, fetchUnreadCount]);
 
   const shortLocation = displayLocationName
     ? displayLocationName.split('•')[0].trim().replace(/ City| Viloyati| Viloyat/g, '')
-    : 'Tashkent';
+    : t.allUzbekistan;
 
   return (
     <View style={styles.container}>
@@ -107,7 +129,7 @@ export const Header: React.FC<HeaderProps> = ({
               onPress={onOpenAuth}
               activeOpacity={0.8}
             >
-              <Text style={styles.loginPillText}>Kirish</Text>
+              <Text style={styles.loginPillText}>{t.signInBtn}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -247,30 +269,32 @@ const styles = StyleSheet.create({
   brandContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    marginRight: 6,
   },
   logoImage: {
-    width: 32,
-    height: 38,
-    marginRight: 8,
+    width: 28,
+    height: 34,
+    marginRight: 6,
   },
   brandTitleRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
   },
   brandTitleTrust: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '800',
     color: '#073B63',
     letterSpacing: -0.4,
   },
   brandTitleTag: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '800',
     color: '#19AB60',
     letterSpacing: -0.4,
   },
   brandSubtitle: {
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '600',
     color: THEME.colors.textSecondary,
     marginTop: -1,
@@ -281,26 +305,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 5,
     borderRadius: THEME.borderRadius.pill,
-    gap: 3,
+    gap: 2,
   },
   locationText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
     color: THEME.colors.textDark,
-    maxWidth: 75,
+    maxWidth: 66,
   },
   actionsRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 5,
+    flexShrink: 0,
   },
   iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',

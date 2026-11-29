@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, Modal, TouchableOpacity, TextInput, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, Modal, TouchableOpacity, TextInput, StyleSheet, ScrollView, ActivityIndicator, Alert, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { THEME } from '../theme';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -13,12 +14,12 @@ interface ReportModalProps {
 }
 
 const REPORT_REASONS = [
-  { code: 'CUSTOMER_WITHDREW_AFTER_DELIVERY', label: 'Customer received product and withdrew money' },
-  { code: 'CUSTOMER_REFUSES_CONFIRMATION', label: 'Customer received item but refuses to press "Product Received"' },
-  { code: 'SELLER_DISAPPEARED_AFTER_DEPOSIT', label: 'Seller disappeared or blocked me after deposit' },
-  { code: 'FAKE_OR_DAMAGED_PRODUCT', label: 'Product is fake, broken, or does not match description' },
-  { code: 'PRESSURE_PAY_OUTSIDE_APP', label: 'Seller is pressuring to pay outside Central Safe Account' },
-  { code: 'HARASSMENT_OR_SCAM', label: 'Harassment / Scam attempt' },
+  { code: 'CUSTOMER_WITHDREW_AFTER_DELIVERY', label: 'Xaridor mahsulotni olib, pulni qaytarib oldi' },
+  { code: 'CUSTOMER_REFUSES_CONFIRMATION', label: 'Xaridor mahsulotni oldi, lekin "Oldim" tugmasini bosmayapti' },
+  { code: 'SELLER_DISAPPEARED_AFTER_DEPOSIT', label: 'Sotuvchi pul kiritilgandan keyin aloqaga chiqmayapti' },
+  { code: 'FAKE_OR_DAMAGED_PRODUCT', label: 'Mahsulot soxta, buzilgan yoki tavsifga mos emas' },
+  { code: 'PRESSURE_PAY_OUTSIDE_APP', label: 'Sotuvchi ilovadan tashqarida to\'lashni talab qilmoqda' },
+  { code: 'HARASSMENT_OR_SCAM', label: 'Haqorat / Firibgarlik urinishi' },
 ];
 
 export const ReportModal: React.FC<ReportModalProps> = ({
@@ -30,13 +31,51 @@ export const ReportModal: React.FC<ReportModalProps> = ({
   const { currentUser } = useAuth();
   const [selectedReason, setSelectedReason] = useState(REPORT_REASONS[0].code);
   const [description, setDescription] = useState('');
-  const [evidenceUrl, setEvidenceUrl] = useState('https://images.unsplash.com/photo-1584438784894-089d6a62b8fa?w=600');
+  const [evidenceUrls, setEvidenceUrls] = useState<string[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handlePickEvidence = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Ruxsat kerak', 'Dalil rasmlarini yuklash uchun galereyaga ruxsat bering.');
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsMultipleSelection: true,
+        quality: 0.8,
+      });
+      if (!res.canceled && res.assets?.length) {
+        setIsUploading(true);
+        try {
+          for (const asset of res.assets) {
+            const uploaded = await api.uploadImage(asset.uri, asset.fileName || 'evidence.jpg');
+            setEvidenceUrls((prev) => [...prev, uploaded.url]);
+          }
+        } catch (err) {
+          Alert.alert('Xatolik', 'Rasmni yuklashda xatolik yuz berdi.');
+        } finally {
+          setIsUploading(false);
+        }
+      }
+    } catch (e) {
+      console.error('Evidence pick error:', e);
+    }
+  };
+
+  const handleClose = () => {
+    setDescription('');
+    setEvidenceUrls([]);
+    setSelectedReason(REPORT_REASONS[0].code);
+    onClose();
+  };
 
   const handleSubmitReport = async () => {
     if (!tradeSessionId || !currentUser) return;
     if (!description.trim()) {
-      alert('Please explain what happened in the description.');
+      Alert.alert('Diqqat', 'Iltimos, vaziyatni batafsil tushuntirib yozing.');
       return;
     }
 
@@ -47,37 +86,42 @@ export const ReportModal: React.FC<ReportModalProps> = ({
         reporterId: currentUser.id,
         reasonCode: selectedReason,
         description: description.trim(),
-        evidenceUrls: evidenceUrl ? [evidenceUrl] : [],
+        evidenceUrls,
       });
 
-      alert('Report filed successfully!\n\nThe trade is now under investigation, funds are frozen, and Admins will review the case.');
+      Alert.alert(
+        'Shikoyat Yuborildi!',
+        'Savdo tekshiruvga o\'tkazildi, mablag\'lar muzlatildi va administratorlar holatni ko\'rib chiqadi.'
+      );
       onReportFiled();
-      onClose();
+      handleClose();
     } catch (err: any) {
-      alert(`Failed to file report: ${err.message}`);
+      Alert.alert('Xatolik', `Shikoyat yuborib bo'lmadi: ${err.message}`);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
       <View style={styles.overlay}>
         <View style={styles.sheet}>
           {/* Header */}
           <View style={styles.header}>
             <View>
-              <Text style={styles.title}>🚨 File a Report</Text>
-              <Text style={styles.subtitle}>Our Admins will freeze funds and investigate evidence</Text>
+              <Text style={styles.title}>🚨 Shikoyat Yuborish</Text>
+              <Text style={styles.subtitle}>Administratorlar mablag'ni muzlatib, dalillarni tekshiradi</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity onPress={handleClose} style={styles.closeBtn}>
               <Ionicons name="close" size={22} color={THEME.colors.textPrimary} />
             </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
             {/* Reason Selection */}
-            <Text style={styles.sectionLabel}>Select Reason *</Text>
+            <Text style={styles.sectionLabel}>Sababni tanlang *</Text>
             {REPORT_REASONS.map((r) => {
               const isSelected = selectedReason === r.code;
               return (
@@ -100,10 +144,10 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             })}
 
             {/* Description */}
-            <Text style={styles.sectionLabel}>Detailed Explanation *</Text>
+            <Text style={styles.sectionLabel}>Batafsil izoh *</Text>
             <TextInput
               style={styles.textArea}
-              placeholder="Explain clearly what happened, dates/times, and any agreements made in chat or call..."
+              placeholder="Nima bo'lganini, vaqti va chatdagi kelishuvlarni aniq yozing..."
               multiline
               numberOfLines={4}
               value={description}
@@ -111,33 +155,55 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             />
 
             {/* Evidence attachment */}
-            <Text style={styles.sectionLabel}>Evidence Photo / Receipt URL</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="https://... (photo of handover, parcel receipt, or chat screenshot)"
-              value={evidenceUrl}
-              onChangeText={setEvidenceUrl}
-            />
+            <Text style={styles.sectionLabel}>Dalil Rasmlari (Skrinshot, chek, mahsulot rasmi)</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
+              <TouchableOpacity
+                style={styles.uploadBox}
+                onPress={handlePickEvidence}
+                disabled={isUploading}
+              >
+                {isUploading ? (
+                  <ActivityIndicator size="small" color={THEME.colors.alertRed} />
+                ) : (
+                  <>
+                    <Ionicons name="camera-outline" size={22} color={THEME.colors.alertRed} />
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: THEME.colors.alertRed, marginTop: 2 }}>
+                      + Rasm
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              {evidenceUrls.map((url, idx) => (
+                <View key={idx} style={styles.evidenceThumbBox}>
+                  <Image source={{ uri: url }} style={styles.evidenceThumb} />
+                  <TouchableOpacity
+                    style={styles.removeEvidenceBtn}
+                    onPress={() => setEvidenceUrls((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Ionicons name="close" size={12} color="#FFF" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </ScrollView>
 
             <View style={styles.warningBox}>
               <Ionicons name="alert-circle-outline" size={18} color={THEME.colors.alertRed} />
               <Text style={styles.warningText}>
-                Filing a report will immediately freeze all money in the Central Safe Account or the user's
-                balance. Accounts cannot be deleted while under review.
+                Shikoyat yuborilganda Markaziy Xavfsiz Hisobdagi yoki ayblanuvchining balansidagi mablag' darhol muzlatiladi.
               </Text>
             </View>
           </ScrollView>
 
           {/* Submit Button */}
           <TouchableOpacity
-            style={[styles.submitBtn, isSubmitting && { opacity: 0.6 }]}
+            style={[styles.submitBtn, (isSubmitting || isUploading) && { opacity: 0.6 }]}
             onPress={handleSubmitReport}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploading}
           >
             {isSubmitting ? (
               <ActivityIndicator color="#FFF" />
             ) : (
-              <Text style={styles.submitBtnText}>Submit Report to Admins</Text>
+              <Text style={styles.submitBtnText}>Administratorga Yuborish</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -158,7 +224,45 @@ const styles = StyleSheet.create({
     borderTopRightRadius: THEME.borderRadius.xl,
     maxHeight: '85%',
     padding: 18,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
     ...THEME.shadows.float,
+  },
+  uploadBox: {
+    width: 68,
+    height: 68,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: THEME.colors.alertRed,
+    backgroundColor: THEME.colors.alertRedLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 10,
+  },
+  evidenceThumbBox: {
+    width: 68,
+    height: 68,
+    borderRadius: 10,
+    overflow: 'hidden',
+    position: 'relative',
+    marginRight: 10,
+  },
+  evidenceThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  removeEvidenceBtn: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.alertRed,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   header: {
     flexDirection: 'row',

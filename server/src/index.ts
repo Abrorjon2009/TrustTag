@@ -20,6 +20,7 @@ import { startEscrowCronJobs } from './cron/escrowJob';
 import { startTelegramBotPolling } from './services/telegramBotService';
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Allow CORS from web browser preview and mobile clients
@@ -49,6 +50,15 @@ app.use('/api/users', usersRouter);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'SafeTrade Marketplace Server', market: 'Uzbekistan (UZS)' });
+});
+
+// Global error handler (including Multer upload errors)
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error('Unhandled server error:', err);
+  if (err?.name === 'MulterError' || err?.message === 'Only image files are allowed') {
+    return res.status(400).json({ error: err.message || 'Invalid file upload' });
+  }
+  res.status(err?.status || 500).json({ error: err?.message || 'Internal server error' });
 });
 
 // Setup WebSockets & Background Cron & Telegram Bot Polling
