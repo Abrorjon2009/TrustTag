@@ -15,8 +15,69 @@ export interface SendEmailResult {
   simulated?: boolean;
 }
 
-// Create transport dynamically based on environment
-function createTransport() {
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+const DEFAULT_SENDER_NAME = 'TrustTag';
+
+interface OutgoingEmail {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Sender address: EMAIL_FROM (must be a verified sender in Brevo), else SMTP_USER. */
+function getSender(): { name: string; email: string } | null {
+  const email = (process.env.EMAIL_FROM || process.env.SMTP_USER || '').trim();
+  if (!email) return null;
+  const name = (process.env.EMAIL_FROM_NAME || DEFAULT_SENDER_NAME).trim();
+  return { name, email };
+}
+
+/**
+ * Brevo transactional email over HTTPS. Preferred in production because
+ * Render's free plan blocks outbound SMTP ports (25/465/587).
+ */
+async function sendViaBrevo(apiKey: string, mail: OutgoingEmail): Promise<string | undefined> {
+  const sender = getSender();
+  if (!sender) {
+    throw new Error('EMAIL_FROM is not set (verified Brevo sender address required)');
+  }
+
+  const res = await fetch(BREVO_API_URL, {
+    method: 'POST',
+    headers: {
+      'api-key': apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: mail.to }],
+      subject: mail.subject,
+      htmlContent: mail.html,
+      textContent: mail.text,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(`Brevo ${res.status}: ${body?.message || body?.code || 'unknown error'}`);
+  }
+  return body?.messageId;
+}
+
+/** SMTP fallback (local dev or a paid Render instance). */
+function createSmtpTransport() {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT || '465', 10);
   const user = process.env.SMTP_USER;
@@ -30,11 +91,24 @@ function createTransport() {
     host,
     port,
     secure: port === 465,
-    auth: {
-      user,
-      pass,
-    },
+    auth: { user, pass },
   });
+}
+
+async function sendViaSmtp(
+  transporter: NonNullable<ReturnType<typeof createSmtpTransport>>,
+  mail: OutgoingEmail
+): Promise<string | undefined> {
+  const sender = getSender();
+  const from = sender ? `"${sender.name}" <${sender.email}>` : process.env.SMTP_FROM;
+  const info = await transporter.sendMail({
+    from,
+    to: mail.to,
+    subject: mail.subject,
+    text: mail.text,
+    html: mail.html,
+  });
+  return info.messageId;
 }
 
 /**
@@ -44,27 +118,7 @@ export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEm
   const { to, code, fullName, isNewUser, purpose } = options;
   const cleanEmail = to.trim().toLowerCase();
 
-  const transporter = createTransport();
-
-  // If SMTP is not yet set up in .env, simulate and log for local testing
-  if (!transporter) {
-    console.log(`\n📬 ========================================================`);
-    console.log(`📧 [EMAIL OTP DEV SIMULATION]`);
-    console.log(`   To: ${cleanEmail}`);
-    console.log(`   Verification Code: [ ${code} ]`);
-    console.log(`   Action: ${purpose || (isNewUser ? 'New Registration' : 'Log In')}`);
-    console.log(`   (Configure SMTP_USER and SMTP_PASS in server/.env to send real emails)`);
-    console.log(`========================================================\n`);
-
-    return {
-      success: true,
-      devCode: code,
-      simulated: true,
-    };
-  }
-
-  const fromAddress = process.env.SMTP_FROM || `"TrustTag Xavfsiz Savdo" <${process.env.SMTP_USER}>`;
-  const greeting = fullName ? `Hurmatli <b>${fullName}</b>,` : 'Assalomu alaykum,';
+  const greeting = fullName ? `Hurmatli <b>${escapeHtml(fullName)}</b>,` : 'Assalomu alaykum,';
 
   let emailSubject = `[${code}] - TrustTag tasdiqlash kodi`;
   let actionText = "TrustTag xizmatidan foydalanish uchun quyidagi tasdiqlash kodidan foydalaning:";
@@ -107,7 +161,7 @@ export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEm
             <td style="background-color: #F8FAFC; border: 2px dashed #3B82F6; border-radius: 12px; padding: 20px; text-align: center;">
               <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #6B7280; font-weight: 700; display: block; margin-bottom: 8px;">Bir martalik tasdiqlash kodi:</span>
               <span style="font-size: 34px; font-weight: 900; letter-spacing: 8px; color: #1E40AF; font-family: monospace;">${code}</span>
-              <span style="font-size: 12px; color: #EF4444; display: block; margin-top: 8px; font-weight: 600;">⏱️ Ushbu kod 5 daqiqa davomida amal qiladi</span>
+              <span style="font-size: 12px; color: #EF4444; display: block; margin-top: 8px; font-weight: 600;">⏱️ Ushbu kod 10 daqiqa davomida amal qiladi</span>
             </td>
           </tr>
         </table>
@@ -138,23 +192,49 @@ export async function sendOtpEmail(options: SendOtpEmailOptions): Promise<SendEm
 </html>
 `;
 
-  try {
-    const info = await transporter.sendMail({
-      from: fromAddress,
-      to: cleanEmail,
-      subject: emailSubject,
-      text: `Sizning TrustTag tasdiqlash kodingiz: ${code}. Kod 5 daqiqa davomida amal qiladi. Kodni hech kimga bermang.`,
-      html: htmlContent,
-    });
+  const mail: OutgoingEmail = {
+    to: cleanEmail,
+    subject: emailSubject,
+    html: htmlContent,
+    text: `Sizning TrustTag tasdiqlash kodingiz: ${code}. Kod 10 daqiqa davomida amal qiladi. Kodni hech kimga bermang.`,
+  };
 
-    console.log(`✉️ Email OTP sent successfully to ${cleanEmail}: [${code}] (Message ID: ${info.messageId})`);
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  const smtpTransport = brevoKey ? null : createSmtpTransport();
+
+  // No provider configured: simulate and log for local testing
+  if (!brevoKey && !smtpTransport) {
+    console.log(`
+📬 ========================================================`);
+    console.log(`📧 [EMAIL OTP DEV SIMULATION]`);
+    console.log(`   To: ${cleanEmail}`);
+    console.log(`   Verification Code: [ ${code} ]`);
+    console.log(`   Action: ${purpose || (isNewUser ? 'New Registration' : 'Log In')}`);
+    console.log(`   (Set BREVO_API_KEY + EMAIL_FROM in server/.env to send real emails)`);
+    console.log(`========================================================
+`);
 
     return {
       success: true,
-      messageId: info.messageId,
+      devCode: code,
+      simulated: true,
+    };
+  }
+
+  try {
+    const messageId = brevoKey
+      ? await sendViaBrevo(brevoKey, mail)
+      : await sendViaSmtp(smtpTransport!, mail);
+
+    // Never log the code itself — logs are not a safe place for credentials.
+    console.log(`✉️ Email OTP sent to ${cleanEmail} via ${brevoKey ? 'Brevo' : 'SMTP'} (Message ID: ${messageId || 'n/a'})`);
+
+    return {
+      success: true,
+      messageId,
     };
   } catch (error: any) {
-    console.error('Failed to send email via SMTP:', error);
-    throw new Error(`Email yuborishda xatolik yuz berdi: ${error.message}`);
+    console.error(`Failed to send email via ${brevoKey ? 'Brevo' : 'SMTP'}:`, error?.message || error);
+    throw new Error(`Email yuborishda xatolik yuz berdi: ${error?.message || 'unknown'}`);
   }
 }

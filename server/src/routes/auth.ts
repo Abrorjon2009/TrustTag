@@ -194,6 +194,131 @@ const DEMO_TEST_PHONES = ['+998901234567', '+998939876543', '+998990000001'];
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // ==========================================
+// OTP SECURITY HELPERS
+// ==========================================
+
+const PHONE_OTP_TTL_MS = 5 * 60 * 1000;
+const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5; // wrong guesses allowed per code before it is locked
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // min gap between codes for one phone/email
+const OTP_MAX_PER_HOUR = 5; // max codes per phone/email per hour
+const OTP_MAX_PER_IP_PER_HOUR = 30; // stops one client spamming SMS to many numbers
+
+type OtpTarget = { phoneNumber: string } | { email: string };
+
+function generateOtpCode(): string {
+  return crypto.randomInt(100000, 1000000).toString();
+}
+
+// In-memory per-IP send counter (single Render instance; resets on restart)
+const otpSendsByIp = new Map<string, number[]>();
+
+function isIpOverOtpLimit(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 60 * 60 * 1000;
+  if (otpSendsByIp.size > 10000) {
+    for (const [key, hits] of otpSendsByIp) {
+      if (hits.every((t) => now - t >= windowMs)) otpSendsByIp.delete(key);
+    }
+  }
+  const hits = (otpSendsByIp.get(ip) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= OTP_MAX_PER_IP_PER_HOUR) {
+    otpSendsByIp.set(ip, hits);
+    return true;
+  }
+  hits.push(now);
+  otpSendsByIp.set(ip, hits);
+  return false;
+}
+
+// Returns an error message if sending another code is not allowed yet
+async function checkOtpSendLimit(target: OtpTarget, ip: string): Promise<string | null> {
+  const now = Date.now();
+  const recent = await prisma.otpVerification.findMany({
+    where: { ...target, createdAt: { gte: new Date(now - 60 * 60 * 1000) } },
+    select: { createdAt: true },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (recent[0] && now - recent[0].createdAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - recent[0].createdAt.getTime())) / 1000);
+    return `Yangi kod so'rashdan oldin ${waitSec} soniya kuting`;
+  }
+  if (recent.length >= OTP_MAX_PER_HOUR) {
+    return 'Juda ko\'p kod so\'raldi. Iltimos, 1 soatdan keyin qayta urinib ko\'ring';
+  }
+  if (isIpOverOtpLimit(ip)) {
+    return 'Juda ko\'p so\'rov yuborildi. Iltimos, keyinroq qayta urinib ko\'ring';
+  }
+  return null;
+}
+
+// Invalidates any older pending codes, then stores the new one
+async function issueOtp(target: OtpTarget, code: string, ttlMs: number) {
+  const now = new Date();
+  await prisma.otpVerification.updateMany({
+    where: { ...target, verified: false, expiresAt: { gt: now } },
+    data: { expiresAt: now },
+  });
+  return prisma.otpVerification.create({
+    data: { ...target, code, expiresAt: new Date(now.getTime() + ttlMs) },
+  });
+}
+
+// Throws away a code that was saved but could not be delivered
+async function discardOtp(id: string) {
+  await prisma.otpVerification.update({ where: { id }, data: { expiresAt: new Date() } }).catch(() => {});
+}
+
+type OtpCheckResult = { ok: true } | { ok: false; status: number; error: string };
+
+/**
+ * Checks a code against the latest pending OTP for this phone/email.
+ * Every check uses up one attempt (atomically), so parallel guessing can't
+ * beat the limit. With consume=true a correct code is marked used exactly once.
+ */
+async function checkOtp(target: OtpTarget, rawCode: unknown, consume: boolean): Promise<OtpCheckResult> {
+  const invalid: OtpCheckResult = { ok: false, status: 400, error: 'Yaroqsiz yoki eskirgan tasdiqlash kodi' };
+  const code = String(rawCode ?? '').trim();
+  if (!/^\d{6}$/.test(code)) return invalid;
+
+  const otp = await prisma.otpVerification.findFirst({
+    where: { ...target, verified: false, expiresAt: { gt: new Date() } },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!otp) return invalid;
+
+  const locked: OtpCheckResult = {
+    ok: false,
+    status: 429,
+    error: 'Juda ko\'p noto\'g\'ri urinish. Iltimos, yangi kod so\'rang',
+  };
+  if (otp.attempts >= OTP_MAX_ATTEMPTS) return locked;
+
+  const claimed = await prisma.otpVerification.updateMany({
+    where: { id: otp.id, verified: false, attempts: { lt: OTP_MAX_ATTEMPTS } },
+    data: { attempts: { increment: 1 } },
+  });
+  if (claimed.count !== 1) return locked;
+
+  const matches =
+    otp.code.length === code.length && crypto.timingSafeEqual(Buffer.from(otp.code), Buffer.from(code));
+  if (!matches) {
+    const left = OTP_MAX_ATTEMPTS - (otp.attempts + 1);
+    return left > 0 ? { ok: false, status: 400, error: `Noto'g'ri kod. ${left} ta urinish qoldi` } : locked;
+  }
+
+  if (consume) {
+    const used = await prisma.otpVerification.updateMany({
+      where: { id: otp.id, verified: false, expiresAt: { gt: new Date() } },
+      data: { verified: true },
+    });
+    if (used.count !== 1) return invalid;
+  }
+  return { ok: true };
+}
+
+// ==========================================
 // 1. PHONE NUMBER + SMS OTP (FREE DEV MODE)
 // ==========================================
 
@@ -210,31 +335,33 @@ router.post('/send-otp', async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid Uzbekistan phone number (+998 XX XXX XX XX)' });
     }
 
+    const limitError = await checkOtpSendLimit({ phoneNumber: cleanPhone }, req.ip || 'unknown');
+    if (limitError) {
+      return res.status(429).json({ error: limitError });
+    }
+
     // Fixed code for demo/test accounts in non-production, random 6-digit for real users
     const isTestAccount = !IS_PROD && DEMO_TEST_PHONES.includes(cleanPhone);
-    const code = isTestAccount ? '123456' : Math.floor(100000 + Math.random() * 900000).toString();
+    const code = isTestAccount ? '123456' : generateOtpCode();
 
-    // Expires in 5 minutes
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
-
-    // Save or update OTP record
-    await prisma.otpVerification.create({
-      data: {
-        phoneNumber: cleanPhone,
-        code,
-        expiresAt,
-      },
-    });
+    const otp = await issueOtp({ phoneNumber: cleanPhone }, code, PHONE_OTP_TTL_MS);
 
     // Send real SMS (via Eskiz.uz if configured, or dev mode fallback)
     const smsResult = await sendSmsCode(cleanPhone, code);
+
+    // In production a code that was only logged (not sent) is useless — fail honestly
+    if (IS_PROD && smsResult.provider !== 'ESKIZ') {
+      await discardOtp(otp.id);
+      return res.status(503).json({ error: 'SMS xizmati vaqtincha ishlamayapti. Iltimos, email yoki Telegram orqali kiring' });
+    }
 
     res.json({
       success: true,
       message: `Tasdiqlash kodi ${cleanPhone} raqamiga yuborildi`,
       phoneNumber: cleanPhone,
       provider: smsResult.provider,
-      devCode: code,
+      // Only outside production, so local testing works without a real SMS
+      devCode: IS_PROD ? undefined : code,
     });
   } catch (error) {
     console.error('Send OTP error:', error);
@@ -252,29 +379,13 @@ router.post('/verify-otp', async (req, res) => {
 
     const cleanPhone = normalizeUzPhone(phoneNumber);
 
-    // Find the latest valid OTP for this phone
-    const latestOtp = await prisma.otpVerification.findFirst({
-      where: {
-        phoneNumber: cleanPhone,
-        verified: false,
-        expiresAt: { gte: new Date() },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    // Check code matches (123456 shortcut only for seeded demo accounts in dev mode)
-    const isDemoBypass = !IS_PROD && DEMO_TEST_PHONES.includes(cleanPhone) && code.trim() === '123456';
-    const isValid = Boolean((latestOtp && latestOtp.code === code.trim()) || isDemoBypass);
-
-    if (!isValid) {
-      return res.status(400).json({ error: 'Invalid or expired verification code' });
-    }
-
-    if (latestOtp) {
-      await prisma.otpVerification.update({
-        where: { id: latestOtp.id },
-        data: { verified: true },
-      });
+    // 123456 shortcut only for seeded demo accounts outside production
+    const isDemoBypass = !IS_PROD && DEMO_TEST_PHONES.includes(cleanPhone) && String(code).trim() === '123456';
+    if (!isDemoBypass) {
+      const check = await checkOtp({ phoneNumber: cleanPhone }, code, true);
+      if (!check.ok) {
+        return res.status(check.status).json({ error: check.error });
+      }
     }
 
     // Find existing user or register new one
@@ -607,7 +718,7 @@ router.post('/telegram', async (req, res) => {
 });
 
 // ==========================================
-// 4. REAL EMAIL OTP AUTH (100% FREE SMTP)
+// 4. REAL EMAIL OTP AUTH (Brevo HTTPS API, SMTP fallback)
 // ==========================================
 
 // POST /api/auth/email/send-otp - Send 6-digit OTP code to email
@@ -644,38 +755,46 @@ router.post('/email/send-otp', async (req, res) => {
 
     const isNewUser = !existingUser;
 
-    // Generate random 6-digit verification code
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    const limitError = await checkOtpSendLimit({ email: cleanEmail }, req.ip || 'unknown');
+    if (limitError) {
+      return res.status(429).json({ error: limitError });
+    }
 
-    // Save OTP to database
-    await prisma.otpVerification.create({
-      data: {
-        email: cleanEmail,
+    const code = generateOtpCode();
+    const otp = await issueOtp({ email: cleanEmail }, code, EMAIL_OTP_TTL_MS);
+
+    // Send real branded email (Brevo API, or SMTP fallback)
+    let emailResult;
+    try {
+      emailResult = await sendOtpEmail({
+        to: cleanEmail,
         code,
-        expiresAt,
-      },
-    });
+        fullName: fullName || existingUser?.fullName,
+        isNewUser,
+        purpose: mode === 'RESET_PASSWORD' ? 'RESET_PASSWORD' : (mode === 'SIGNUP' ? 'SIGNUP' : 'LOGIN'),
+      });
+    } catch (sendError) {
+      await discardOtp(otp.id);
+      throw sendError;
+    }
 
-    // Send real branded email via Nodemailer SMTP
-    const emailResult = await sendOtpEmail({
-      to: cleanEmail,
-      code,
-      fullName: fullName || existingUser?.fullName,
-      isNewUser,
-      purpose: mode === 'RESET_PASSWORD' ? 'RESET_PASSWORD' : (mode === 'SIGNUP' ? 'SIGNUP' : 'LOGIN'),
-    });
+    // In production a code that was only logged (not emailed) is useless — fail honestly
+    if (IS_PROD && emailResult.simulated) {
+      await discardOtp(otp.id);
+      return res.status(503).json({ error: 'Email xizmati vaqtincha ishlamayapti. Iltimos, keyinroq urinib ko\'ring' });
+    }
 
     res.json({
       success: true,
       message: `Tasdiqlash kodi ${cleanEmail} manziliga yuborildi`,
       email: cleanEmail,
       isNewUser,
-      devCode: emailResult.devCode, // returned when SMTP is in dev simulation mode
+      // Only outside production, when email is in simulation mode
+      devCode: IS_PROD ? undefined : emailResult.devCode,
     });
   } catch (error: any) {
     console.error('Send Email OTP error:', error);
-    res.status(500).json({ error: error.message || 'Emailga kod yuborishda xatolik yuz berdi' });
+    res.status(500).json({ error: 'Emailga kod yuborishda xatolik yuz berdi' });
   }
 });
 
@@ -688,21 +807,11 @@ router.post('/email/verify-code', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanCode = code.trim();
 
-    const latestOtp = await prisma.otpVerification.findFirst({
-      where: {
-        email: cleanEmail,
-        verified: false,
-        expiresAt: { gte: new Date() },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const isValid = Boolean(latestOtp && latestOtp.code === cleanCode);
-
-    if (!isValid) {
-      return res.status(400).json({ error: 'Yaroqsiz yoki eskirgan tasdiqlash kodi' });
+    // Pre-check only: counts an attempt but leaves the code usable for complete-signup
+    const check = await checkOtp({ email: cleanEmail }, code, false);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
     }
 
     res.json({
@@ -729,27 +838,10 @@ router.post('/email/complete-signup', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanCode = code.trim();
 
-    // Verify OTP record
-    const latestOtp = await prisma.otpVerification.findFirst({
-      where: {
-        email: cleanEmail,
-        expiresAt: { gte: new Date(Date.now() - 15 * 60 * 1000) },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const isValid = Boolean(latestOtp && latestOtp.code === cleanCode);
-    if (!isValid) {
-      return res.status(400).json({ error: 'Tasdiqlash kodi yaroqsiz yoki muddati o\'tgan' });
-    }
-
-    if (latestOtp) {
-      await prisma.otpVerification.update({
-        where: { id: latestOtp.id },
-        data: { verified: true },
-      });
+    const check = await checkOtp({ email: cleanEmail }, code, true);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
     }
 
     let user = await prisma.user.findUnique({
@@ -827,27 +919,6 @@ router.post('/email/reset-password', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanCode = code.trim();
-
-    const latestOtp = await prisma.otpVerification.findFirst({
-      where: {
-        email: cleanEmail,
-        expiresAt: { gte: new Date(Date.now() - 15 * 60 * 1000) },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const isValid = Boolean(latestOtp && latestOtp.code === cleanCode);
-    if (!isValid) {
-      return res.status(400).json({ error: 'Tasdiqlash kodi yaroqsiz yoki muddati o\'tgan' });
-    }
-
-    if (latestOtp) {
-      await prisma.otpVerification.update({
-        where: { id: latestOtp.id },
-        data: { verified: true },
-      });
-    }
 
     let user = await prisma.user.findUnique({
       where: { email: cleanEmail },
@@ -856,6 +927,11 @@ router.post('/email/reset-password', async (req, res) => {
 
     if (!user) {
       return res.status(404).json({ error: 'Ushbu email bilan akkaunt topilmadi' });
+    }
+
+    const check = await checkOtp({ email: cleanEmail }, code, true);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
     }
 
     const passwordHash = hashPassword(newPassword);
@@ -897,29 +973,10 @@ router.post('/email/verify-otp', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanCode = code.trim();
 
-    // Find the latest valid OTP for this email
-    const latestOtp = await prisma.otpVerification.findFirst({
-      where: {
-        email: cleanEmail,
-        verified: false,
-        expiresAt: { gte: new Date() },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const isValid = Boolean(latestOtp && latestOtp.code === cleanCode);
-
-    if (!isValid) {
-      return res.status(400).json({ error: 'Yaroqsiz yoki eskirgan tasdiqlash kodi' });
-    }
-
-    if (latestOtp) {
-      await prisma.otpVerification.update({
-        where: { id: latestOtp.id },
-        data: { verified: true },
-      });
+    const check = await checkOtp({ email: cleanEmail }, code, true);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
     }
 
     let user = await prisma.user.findUnique({

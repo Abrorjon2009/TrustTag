@@ -33,12 +33,15 @@ interface AuthModalProps {
 
 type AuthMethod = 'PHONE' | 'GOOGLE' | 'TELEGRAM' | 'EMAIL';
 
+// SMS phone login is disabled (paid SMS provider not configured). Flip to re-enable the tab.
+const PHONE_LOGIN_ENABLED = false;
+
 export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
   const { loginWithToken } = useAuth();
   const { t } = useTranslation();
 
   // Active Auth Method: 'PHONE' | 'GOOGLE' | 'TELEGRAM' | 'EMAIL'
-  const [method, setMethod] = useState<AuthMethod>('PHONE');
+  const [method, setMethod] = useState<AuthMethod>(PHONE_LOGIN_ENABLED ? 'PHONE' : 'TELEGRAM');
 
   // Phone state
   const [step, setStep] = useState<'PHONE' | 'OTP'>('PHONE');
@@ -690,10 +693,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
                   {method === 'PHONE'
                     ? t.loginSubtitle
                     : method === 'GOOGLE'
-                    ? 'Google hisobingiz orqali parolsiz va tekin kiring'
+                    ? t.loginSubtitleGoogle
                     : method === 'TELEGRAM'
-                    ? 'Telegram profilingiz orqali 1-bosishda kiring'
-                    : 'Email va parol orqali xavfsiz kiring'}
+                    ? t.loginSubtitleTelegram
+                    : t.loginSubtitleEmail}
                 </Text>
               </View>
             </View>
@@ -704,6 +707,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
 
           {/* Method Selector Tabs */}
           <View style={styles.tabsContainer}>
+            {PHONE_LOGIN_ENABLED && (
             <TouchableOpacity
               style={[styles.tabBtn, method === 'PHONE' && styles.tabBtnActive]}
               onPress={() => {
@@ -720,6 +724,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
                 {t.methodPhone}
               </Text>
             </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={[styles.tabBtn, method === 'GOOGLE' && styles.tabBtnActiveGoogle]}
@@ -876,7 +881,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
                     <View style={styles.devCodeBadge}>
                       <Ionicons name="information-circle" size={18} color="#0369A1" />
                       <Text style={styles.devCodeText}>
-                        Sinov SMS kodi: <Text style={{ fontWeight: '800' }}>{devCode}</Text> (avtomatik kiritildi)
+                        {t.testSmsCode}: <Text style={{ fontWeight: '800' }}>{devCode}</Text> (avtomatik kiritildi)
                       </Text>
                     </View>
                   )}
