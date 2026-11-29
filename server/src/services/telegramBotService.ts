@@ -1,6 +1,7 @@
 import { prisma } from '../db';
 import jwt from 'jsonwebtoken';
 import { JWT_SECRET } from '../middleware/auth';
+import { newUserWalletCreate } from '../utils/wallet';
 
 interface TelegramAuthSessionData {
   user: any;
@@ -254,14 +255,7 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
             fullName: tgFullName,
             authProvider: 'PHONE',
             avatarUrl: `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(rawPhone)}`,
-            wallet: {
-              create: {
-                currency: 'UZS',
-                availableBalance: 1200000.0,
-                safeHoldBalance: 0.0,
-                frozenBalance: 0.0,
-              },
-            },
+            wallet: { create: newUserWalletCreate() },
           },
           include: { wallet: true },
         });
@@ -398,14 +392,7 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
             fullName: tgFullName,
             authProvider: 'TELEGRAM',
             avatarUrl: `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(tgUsername || tgId || 'user')}`,
-            wallet: {
-              create: {
-                currency: 'UZS',
-                availableBalance: 1200000.0,
-                safeHoldBalance: 0.0,
-                frozenBalance: 0.0,
-              },
-            },
+            wallet: { create: newUserWalletCreate() },
           },
           include: { wallet: true },
         });

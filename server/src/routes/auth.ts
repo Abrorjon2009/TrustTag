@@ -5,6 +5,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { prisma } from '../db';
 import { JWT_SECRET, requireAuth, AuthRequest } from '../middleware/auth';
 import { hashPassword, verifyPassword } from '../utils/security';
+import { newUserWalletCreate } from '../utils/wallet';
 import { sendOtpEmail } from '../services/emailService';
 import { sendSmsCode } from '../services/smsService';
 import { getTelegramSession } from '../services/telegramBotService';
@@ -408,14 +409,7 @@ router.post('/verify-otp', async (req, res) => {
           isPhoneVerified: true,
           authProvider: 'PHONE',
           avatarUrl: `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(cleanPhone)}`,
-          wallet: {
-            create: {
-              currency: 'UZS',
-              availableBalance: 1200000.0, // 1,200,000 UZS welcome balance
-              safeHoldBalance: 0.0,
-              frozenBalance: 0.0,
-            },
-          },
+          wallet: { create: newUserWalletCreate() },
         },
         include: { wallet: true },
       });
@@ -525,14 +519,7 @@ router.post('/google', async (req, res) => {
           avatarUrl: targetAvatar || (targetEmail ? `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(targetEmail)}` : null),
           authProvider: 'GOOGLE',
           isEmailVerified: true,
-          wallet: {
-            create: {
-              currency: 'UZS',
-              availableBalance: 1200000.0, // 1,200,000 UZS starting balance
-              safeHoldBalance: 0.0,
-              frozenBalance: 0.0,
-            },
-          },
+          wallet: { create: newUserWalletCreate() },
         },
         include: { wallet: true },
       });
@@ -671,14 +658,7 @@ router.post('/telegram', async (req, res) => {
           fullName: targetFullName,
           avatarUrl: targetAvatar || (targetUsername ? `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(targetUsername)}` : null),
           authProvider: 'TELEGRAM',
-          wallet: {
-            create: {
-              currency: 'UZS',
-              availableBalance: 1200000.0, // 1,200,000 UZS starting balance
-              safeHoldBalance: 0.0,
-              frozenBalance: 0.0,
-            },
-          },
+          wallet: { create: newUserWalletCreate() },
         },
         include: { wallet: true },
       });
@@ -862,14 +842,7 @@ router.post('/email/complete-signup', async (req, res) => {
           isEmailVerified: true,
           authProvider: 'EMAIL',
           avatarUrl: `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(cleanEmail)}`,
-          wallet: {
-            create: {
-              currency: 'UZS',
-              availableBalance: 1200000.0, // 1,200,000 UZS starting balance
-              safeHoldBalance: 0.0,
-              frozenBalance: 0.0,
-            },
-          },
+          wallet: { create: newUserWalletCreate() },
         },
         include: { wallet: true },
       });
@@ -995,14 +968,7 @@ router.post('/email/verify-otp', async (req, res) => {
           isEmailVerified: true,
           authProvider: 'EMAIL',
           avatarUrl: `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(cleanEmail)}`,
-          wallet: {
-            create: {
-              currency: 'UZS',
-              availableBalance: 1200000.0, // 1,200,000 UZS starting balance
-              safeHoldBalance: 0.0,
-              frozenBalance: 0.0,
-            },
-          },
+          wallet: { create: newUserWalletCreate() },
         },
         include: { wallet: true },
       });
@@ -1076,14 +1042,7 @@ router.post('/register-email', async (req, res) => {
         passwordHash: hashPassword(password),
         authProvider: 'EMAIL',
         avatarUrl: `https://api.dicebear.com/7.x/bottts/png?seed=${encodeURIComponent(cleanEmail)}`,
-        wallet: {
-          create: {
-            currency: 'UZS',
-            availableBalance: 1200000.0,
-            safeHoldBalance: 0.0,
-            frozenBalance: 0.0,
-          },
-        },
+        wallet: { create: newUserWalletCreate() },
       },
       include: { wallet: true },
     });
