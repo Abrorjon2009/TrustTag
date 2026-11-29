@@ -49,7 +49,7 @@ app.use('/api/wallets', walletsRouter);
 app.use('/api/users', usersRouter);
 
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: 'SafeTrade Marketplace Server', market: 'Uzbekistan (UZS)' });
+  res.json({ status: 'ok', service: 'TrustTag Marketplace Server', market: 'Uzbekistan (UZS)' });
 });
 
 // Global error handler (including Multer upload errors)
@@ -61,13 +61,34 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   res.status(err?.status || 500).json({ error: err?.message || 'Internal server error' });
 });
 
-// Setup WebSockets & Background Cron & Telegram Bot Polling
+// Background jobs touch real money (escrow auto-release) and steal Telegram updates
+// from any other process polling the same bot token. They default to ON only in
+// production; locally they stay OFF unless explicitly enabled.
+const IS_PROD = process.env.NODE_ENV === 'production';
+const flag = (name: string, fallback: boolean) => {
+  const v = process.env[name];
+  if (v === undefined || v === '') return fallback;
+  return v === '1' || v.toLowerCase() === 'true';
+};
+const ENABLE_ESCROW_CRON = flag('ENABLE_ESCROW_CRON', IS_PROD);
+const ENABLE_TELEGRAM_POLLING = flag('ENABLE_TELEGRAM_POLLING', IS_PROD);
+
 setupSocketHandlers(io);
-startEscrowCronJobs();
-startTelegramBotPolling(io);
+
+if (ENABLE_ESCROW_CRON) {
+  startEscrowCronJobs();
+} else {
+  console.log('⏸️  Escrow cron disabled (set ENABLE_ESCROW_CRON=true to enable)');
+}
+
+if (ENABLE_TELEGRAM_POLLING) {
+  startTelegramBotPolling(io);
+} else {
+  console.log('⏸️  Telegram bot polling disabled (set ENABLE_TELEGRAM_POLLING=true to enable)');
+}
 
 const PORT = process.env.PORT || 4000;
 server.listen(PORT, () => {
-  console.log(`🚀 SafeTrade Server is running on http://localhost:${PORT}`);
+  console.log(`🚀 TrustTag Server is running on http://localhost:${PORT}`);
 });
 

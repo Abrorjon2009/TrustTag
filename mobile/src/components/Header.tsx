@@ -13,6 +13,7 @@ interface HeaderProps {
   onOpenWallet?: () => void;
   onOpenAdmin: () => void;
   onOpenNotifications: () => void;
+  onOpenChats?: () => void;
   onOpenAuth?: () => void;
   notificationRefreshKey?: number;
 }
@@ -22,6 +23,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenWallet,
   onOpenAdmin,
   onOpenNotifications,
+  onOpenChats,
   onOpenAuth,
   notificationRefreshKey = 0,
 }) => {
@@ -96,6 +98,12 @@ export const Header: React.FC<HeaderProps> = ({
             <Ionicons name="notifications-outline" size={20} color={THEME.colors.textDark} />
             {unreadCount > 0 && <View style={styles.bellBadge} />}
           </TouchableOpacity>
+
+          {currentUser && onOpenChats && (
+            <TouchableOpacity style={styles.iconButton} onPress={onOpenChats} accessibilityLabel={t.chats}>
+              <Ionicons name="chatbubbles-outline" size={20} color={THEME.colors.textDark} />
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity style={styles.iconButton} onPress={onOpenWallet}>
             <Ionicons name="wallet-outline" size={20} color={THEME.colors.textDark} />

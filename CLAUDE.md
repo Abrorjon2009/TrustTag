@@ -12,7 +12,9 @@ README.md is outdated (still says SafeTrade/SQLite/demo switcher) — trust the 
 
 ## DANGER: environment
 - `server/.env` points at the **live Supabase Postgres** (pooler + DIRECT_URL). Never print its contents. Never run migrations, seed, or write-tests against it without asking.
-- Booting the server locally starts the escrow cron (releases funds every 10 min) and Telegram bot long-polling (steals updates from the prod bot on Render). Don't start it casually.
+- Escrow cron (moves funds every 10 min) and Telegram long-polling (steals updates from the prod bot) are gated by `ENABLE_ESCROW_CRON` / `ENABLE_TELEGRAM_POLLING`; both default ON only when NODE_ENV=production. Booting locally still hits the live DB until server/.env points at a dev DB.
+- `prisma/seed.ts` **deletes all data** before seeding. Never run it against prod.
+- All server env vars are documented in `server/.env.example`.
 - Deploy: Render (`render.yaml`, service `trusttag-backend`, NODE_ENV=production, health `/health`, PORT default 4000). Mobile: EAS, Android package `com.trusttag.market`.
 
 ## Server layout (`server/src`)
