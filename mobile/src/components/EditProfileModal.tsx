@@ -15,6 +15,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { THEME } from '../theme';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
+import { useTranslation } from '../locales/i18n';
 
 interface EditProfileModalProps {
   visible: boolean;
@@ -23,8 +24,10 @@ interface EditProfileModalProps {
 
 export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onClose }) => {
   const { currentUser, refreshCurrentUser } = useAuth();
+  const { t } = useTranslation();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -40,22 +43,26 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Ruxsat kerak', 'Rasm tanlash uchun galereyaga ruxsat bering.');
+        Alert.alert(t.epPermTitle, t.epPermBody);
         return;
       }
       const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
       });
       if (!res.canceled && res.assets?.[0]) {
         const asset = res.assets[0];
+        setIsUploading(true);
         try {
           const uploaded = await api.uploadImage(asset.uri, asset.fileName || 'avatar.jpg');
           setAvatarUrl(uploaded.url);
         } catch {
-          setAvatarUrl(asset.uri);
+          // Never save a device-local URI: other users could not load it.
+          Alert.alert(t.errorTitle, t.epUploadFailed);
+        } finally {
+          setIsUploading(false);
         }
       }
     } catch (e) {
@@ -65,21 +72,20 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
 
   const handleSave = async () => {
     if (!fullName.trim()) {
-      Alert.alert('Diqqat', 'Ism-familiya bo\'sh bo\'lishi mumkin emas.');
+      Alert.alert(t.errorTitle, t.epNameRequired);
       return;
     }
     setIsSaving(true);
     try {
       await api.updateProfile({
         fullName: fullName.trim(),
-        email: email.trim() || undefined,
         avatarUrl: avatarUrl.trim() || undefined,
       });
       await refreshCurrentUser();
-      Alert.alert('Muvaffaqiyatli', 'Profil ma\'lumotlari yangilandi.');
+      Alert.alert(t.successTitle, t.epSaved);
       onClose();
     } catch (err: any) {
-      Alert.alert('Xatolik', err.message || 'Profilni yangilab bo\'lmadi.');
+      Alert.alert(t.errorTitle, err?.message || t.epSaveFailed);
     } finally {
       setIsSaving(false);
     }
@@ -92,13 +98,13 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
       <View style={styles.overlay}>
         <View style={styles.dialog}>
           <View style={styles.header}>
-            <Text style={styles.title}>Profilni Tahrirlash</Text>
+            <Text style={styles.title}>{t.editProfile}</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close" size={22} color={THEME.colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity style={styles.avatarPicker} onPress={handlePickAvatar}>
+          <TouchableOpacity style={styles.avatarPicker} onPress={handlePickAvatar} disabled={isUploading}>
             {avatarUrl ? (
               <Image source={{ uri: avatarUrl }} style={styles.avatarImg} />
             ) : (
@@ -107,41 +113,49 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
               </View>
             )}
             <View style={styles.cameraBadge}>
-              <Ionicons name="camera" size={14} color="#FFF" />
+              {isUploading ? (
+                <ActivityIndicator color="#FFF" size="small" />
+              ) : (
+                <Ionicons name="camera" size={14} color="#FFF" />
+              )}
             </View>
           </TouchableOpacity>
 
-          <Text style={styles.label}>Ism va Familiya *</Text>
+          <Text style={styles.label}>{t.epNameLabel}</Text>
           <TextInput
             style={styles.input}
             value={fullName}
             onChangeText={setFullName}
-            placeholder="Ismingizni kiriting"
+            placeholder={t.epNamePlaceholder}
+            maxLength={80}
           />
 
-          <Text style={styles.label}>Email manzili</Text>
-          <TextInput
-            style={styles.input}
-            value={email}
-            onChangeText={setEmail}
-            placeholder="email@example.com"
-            autoCapitalize="none"
-            keyboardType="email-address"
-          />
+          {!!email && (
+            <>
+              <Text style={styles.label}>{t.epEmailLabel}</Text>
+              <TextInput
+                style={[styles.input, styles.inputDisabled]}
+                value={email}
+                editable={false}
+                selectTextOnFocus={false}
+              />
+              <Text style={styles.hint}>{t.epEmailHint}</Text>
+            </>
+          )}
 
           <View style={styles.actions}>
             <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
-              <Text style={styles.cancelText}>Bekor qilish</Text>
+              <Text style={styles.cancelText}>{t.epCancel}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.saveBtn, isSaving && { opacity: 0.6 }]}
+              style={[styles.saveBtn, (isSaving || isUploading) && { opacity: 0.6 }]}
               onPress={handleSave}
-              disabled={isSaving}
+              disabled={isSaving || isUploading}
             >
               {isSaving ? (
                 <ActivityIndicator color="#FFF" size="small" />
               ) : (
-                <Text style={styles.saveText}>Saqlash</Text>
+                <Text style={styles.saveText}>{t.epSave}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -207,6 +221,8 @@ const styles = StyleSheet.create({
     color: THEME.colors.textPrimary,
     backgroundColor: '#F8FAFC',
   },
+  inputDisabled: { color: THEME.colors.textSecondary, backgroundColor: '#F1F5F9' },
+  hint: { fontSize: 11, color: THEME.colors.textMuted, marginTop: 4 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 20 },
   cancelBtn: {
     flex: 1,

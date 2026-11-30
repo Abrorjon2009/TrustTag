@@ -39,6 +39,11 @@ import { WalletModal } from './src/components/WalletModal';
 import { AdminDisputeModal } from './src/components/AdminDisputeModal';
 import { NotificationModal } from './src/components/NotificationModal';
 import { AuthModal } from './src/components/AuthModal';
+import { FilterModal, ProductFilters } from './src/components/FilterModal';
+import { SellerProfileModal } from './src/components/SellerProfileModal';
+import { EditProfileModal } from './src/components/EditProfileModal';
+
+const EMPTY_FILTERS: ProductFilters = { minPrice: '', maxPrice: '', condition: '', negotiableOnly: false };
 
 const PRODUCTS_PAGE_SIZE = 30;
 
@@ -71,6 +76,9 @@ function MainApp() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [productTypeFilter, setProductTypeFilter] = useState<'ALL' | 'PHYSICAL' | 'ONLINE'>('ALL');
   const [sortBy, setSortBy] = useState<'newest' | 'price_asc' | 'price_desc'>('newest');
+  const [productFilters, setProductFilters] = useState<ProductFilters>(EMPTY_FILTERS);
+  const hasActiveFilters =
+    !!productFilters.minPrice || !!productFilters.maxPrice || !!productFilters.condition || productFilters.negotiableOnly;
 
   // User Trades & Chats State
   const [userTrades, setUserTrades] = useState<TradeSession[]>([]);
@@ -86,6 +94,9 @@ function MainApp() {
   const [walletModalVisible, setWalletModalVisible] = useState(false);
   const [adminModalVisible, setAdminModalVisible] = useState(false);
   const [notificationModalVisible, setNotificationModalVisible] = useState(false);
+  const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [editProfileVisible, setEditProfileVisible] = useState(false);
+  const [sellerProfileId, setSellerProfileId] = useState<string | null>(null);
 
   // Active item & trade modals
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -138,6 +149,12 @@ function MainApp() {
     if (selectedCategory && selectedCategory !== 'All') params.category = selectedCategory;
     if (productTypeFilter !== 'ALL') params.productType = productTypeFilter;
     if (sortBy) params.sort = sortBy;
+    const minPrice = productFilters.minPrice.replace(/\D/g, '');
+    const maxPrice = productFilters.maxPrice.replace(/\D/g, '');
+    if (minPrice) params.minPrice = minPrice;
+    if (maxPrice) params.maxPrice = maxPrice;
+    if (productFilters.condition) params.condition = productFilters.condition;
+    if (productFilters.negotiableOnly) params.negotiableOnly = 'true';
 
     // Smart Location Filter parameters
     if (selectedRegion) params.customerRegionId = selectedRegion.id;
@@ -219,7 +236,7 @@ function MainApp() {
 
   useEffect(() => {
     fetchProducts();
-  }, [searchQuery, selectedCategory, productTypeFilter, sortBy, selectedRegion, selectedDistrict, selectedCity]);
+  }, [searchQuery, selectedCategory, productTypeFilter, sortBy, productFilters, selectedRegion, selectedDistrict, selectedCity]);
 
   useEffect(() => {
     if (currentUser) {
@@ -319,7 +336,7 @@ function MainApp() {
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.filterChipText, isActive ? styles.filterChipTextActive : styles.filterChipTextInactive]}>
-                        {type === 'ALL' ? 'All' : type === 'PHYSICAL' ? 'Physical' : 'Digital'}
+                        {type === 'ALL' ? t.filterAll : type === 'PHYSICAL' ? t.filterPhysical : t.filterDigital}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -330,11 +347,17 @@ function MainApp() {
                 {/* Filter Action Button */}
                 <TouchableOpacity
                   style={styles.filterActionBtn}
-                  onPress={() => setLocationModalVisible(true)}
+                  onPress={() => setFilterModalVisible(true)}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="funnel-outline" size={13} color={THEME.colors.textDark} />
-                  <Text style={styles.filterActionText}>Filter</Text>
+                  <Ionicons
+                    name={hasActiveFilters ? 'funnel' : 'funnel-outline'}
+                    size={13}
+                    color={hasActiveFilters ? THEME.colors.primary : THEME.colors.textDark}
+                  />
+                  <Text style={[styles.filterActionText, hasActiveFilters && { color: THEME.colors.primary }]}>
+                    {t.filterBtn}
+                  </Text>
                 </TouchableOpacity>
 
                 {/* Sort Action Button */}
@@ -347,7 +370,7 @@ function MainApp() {
                 >
                   <Ionicons name="swap-vertical-outline" size={13} color={THEME.colors.textDark} />
                   <Text style={styles.filterActionText}>
-                    {sortBy === 'newest' ? 'Sort' : sortBy === 'price_asc' ? 'Low → High' : 'High → Low'}
+                    {sortBy === 'newest' ? t.sortNewest : sortBy === 'price_asc' ? t.sortPriceAsc : t.sortPriceDesc}
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
@@ -950,11 +973,15 @@ function MainApp() {
             <ScrollView showsVerticalScrollIndicator={false}>
               <View style={styles.profileCard}>
             <View style={styles.profileHeader}>
-              <View style={styles.profileAvatarPlaceholder}>
-                <Text style={styles.profileAvatarText}>
-                  {currentUser?.fullName?.charAt(0) || 'U'}
-                </Text>
-              </View>
+              {currentUser?.avatarUrl ? (
+                <Image source={{ uri: currentUser.avatarUrl }} style={styles.profileAvatarPlaceholder} />
+              ) : (
+                <View style={styles.profileAvatarPlaceholder}>
+                  <Text style={styles.profileAvatarText}>
+                    {currentUser?.fullName?.charAt(0) || 'U'}
+                  </Text>
+                </View>
+              )}
               <View style={{ flex: 1, marginLeft: 14 }}>
                 <Text style={styles.profileName}>{currentUser?.fullName}</Text>
                 <Text style={styles.profilePhone}>{formatPhoneNumber(currentUser?.phoneNumber)}</Text>
@@ -982,6 +1009,11 @@ function MainApp() {
                 <Text style={styles.trustCounterLabel}>Open Reports</Text>
               </View>
             </View>
+
+            <TouchableOpacity style={styles.editProfileBtn} onPress={() => setEditProfileVisible(true)}>
+              <Ionicons name="create-outline" size={16} color={THEME.colors.primary} />
+              <Text style={styles.editProfileBtnText}>{t.editProfile}</Text>
+            </TouchableOpacity>
           </View>
 
           {/* Saved Watchlist Section */}
@@ -1269,6 +1301,28 @@ function MainApp() {
         visible={Boolean(selectedProduct)}
         onClose={() => setSelectedProduct(null)}
         onStartTrade={handleStartTrade}
+        onOpenSellerProfile={(id) => setSellerProfileId(id)}
+        onRequireAuth={() => setAuthModalVisible(true)}
+      />
+
+      <FilterModal
+        visible={filterModalVisible}
+        filters={productFilters}
+        onApply={setProductFilters}
+        onOpenLocation={() => setLocationModalVisible(true)}
+        onClose={() => setFilterModalVisible(false)}
+      />
+
+      <SellerProfileModal
+        sellerId={sellerProfileId}
+        visible={Boolean(sellerProfileId)}
+        onClose={() => setSellerProfileId(null)}
+        onSelectProduct={setSelectedProduct}
+      />
+
+      <EditProfileModal
+        visible={editProfileVisible}
+        onClose={() => setEditProfileVisible(false)}
       />
 
       <AddProductModal
@@ -2077,6 +2131,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  editProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.primaryTint,
+  },
+  editProfileBtnText: { fontSize: 13, fontWeight: '700', color: THEME.colors.primary },
   profileAvatarPlaceholder: {
     width: 56,
     height: 56,

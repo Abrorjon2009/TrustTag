@@ -1224,15 +1224,48 @@ router.get('/me', requireAuth, async (req: AuthRequest, res) => {
 // PUT /api/auth/profile - Update user profile
 router.put('/profile', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { fullName, email, avatarUrl, preferredLang } = req.body;
+    const { fullName, email, avatarUrl, preferredLang } = req.body ?? {};
+
+    // Email is a login identifier (Google login matches by email), so it can only be
+    // set through the verified email OTP / Google flows — never through this endpoint.
+    if (email !== undefined && email !== null) {
+      const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const current = (req.user?.email || '').toLowerCase();
+      if (normalized !== current) {
+        return res.status(400).json({ error: 'Email cannot be changed here', code: 'EMAIL_CHANGE_NOT_ALLOWED' });
+      }
+    }
+
+    let nextName: string | undefined;
+    if (fullName !== undefined) {
+      if (typeof fullName !== 'string' || !fullName.trim() || fullName.trim().length > 80) {
+        return res.status(400).json({ error: 'Full name must be 1-80 characters', code: 'INVALID_NAME' });
+      }
+      nextName = fullName.trim();
+    }
+
+    let nextAvatar: string | undefined;
+    if (avatarUrl !== undefined && avatarUrl !== null && avatarUrl !== '') {
+      if (typeof avatarUrl !== 'string' || avatarUrl.length > 1000 || !/^https?:\/\//i.test(avatarUrl)) {
+        return res.status(400).json({ error: 'Invalid avatar URL', code: 'INVALID_AVATAR_URL' });
+      }
+      nextAvatar = avatarUrl;
+    }
+
+    let nextLang: string | undefined;
+    if (preferredLang !== undefined && preferredLang !== null && preferredLang !== '') {
+      if (!['uz', 'ru', 'en'].includes(preferredLang)) {
+        return res.status(400).json({ error: 'Unsupported language', code: 'INVALID_LANG' });
+      }
+      nextLang = preferredLang;
+    }
 
     const updated = await prisma.user.update({
       where: { id: req.userId },
       data: {
-        ...(fullName && { fullName: fullName.trim() }),
-        ...(email !== undefined && { email: email.trim().toLowerCase() || null }),
-        ...(avatarUrl && { avatarUrl }),
-        ...(preferredLang && { preferredLang }),
+        ...(nextName !== undefined && { fullName: nextName }),
+        ...(nextAvatar !== undefined && { avatarUrl: nextAvatar }),
+        ...(nextLang !== undefined && { preferredLang: nextLang }),
       },
       include: { wallet: true },
     });

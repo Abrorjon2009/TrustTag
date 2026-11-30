@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { useLocation } from '../context/LocationContext';
+import { useTranslation } from '../locales/i18n';
 
 export interface ProductFilters {
   minPrice: string;
@@ -29,12 +30,12 @@ interface FilterModalProps {
 }
 
 const CONDITIONS = [
-  { id: '', label: 'Barchasi' },
-  { id: 'BRAND_NEW', label: 'Yangi' },
-  { id: 'LIKE_NEW', label: 'Ideal' },
-  { id: 'USED_GOOD', label: 'Yaxshi' },
-  { id: 'USED_FAIR', label: 'O\'rtacha' },
-];
+  { id: '', labelKey: 'catAll' },
+  { id: 'BRAND_NEW', labelKey: 'condNew' },
+  { id: 'LIKE_NEW', labelKey: 'condLikeNew' },
+  { id: 'USED_GOOD', labelKey: 'condGood' },
+  { id: 'USED_FAIR', labelKey: 'condFair' },
+] as const;
 
 export const FilterModal: React.FC<FilterModalProps> = ({
   visible,
@@ -44,6 +45,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
   onClose,
 }) => {
   const { displayLocationName } = useLocation();
+  const { t } = useTranslation();
   const [minPrice, setMinPrice] = useState(filters.minPrice);
   const [maxPrice, setMaxPrice] = useState(filters.maxPrice);
   const [condition, setCondition] = useState(filters.condition);
@@ -74,7 +76,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
       <View style={styles.overlay}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <Text style={styles.title}>Kengaytirilgan Filtr</Text>
+            <Text style={styles.title}>{t.fltTitle}</Text>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close" size={22} color={THEME.colors.textPrimary} />
             </TouchableOpacity>
@@ -82,7 +84,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
 
           <ScrollView showsVerticalScrollIndicator={false}>
             {/* Location Shortcut */}
-            <Text style={styles.label}>Hudud bo'yicha filtr</Text>
+            <Text style={styles.label}>{t.fltLocation}</Text>
             <TouchableOpacity
               style={styles.locationRow}
               onPress={() => {
@@ -96,11 +98,11 @@ export const FilterModal: React.FC<FilterModalProps> = ({
             </TouchableOpacity>
 
             {/* Price Range */}
-            <Text style={styles.label}>Narx oralig'i (so'm / UZS)</Text>
+            <Text style={styles.label}>{t.fltPriceRange}</Text>
             <View style={styles.priceRow}>
               <TextInput
                 style={styles.priceInput}
-                placeholder="Dan (min)"
+                placeholder={t.fltMin}
                 keyboardType="numeric"
                 value={minPrice}
                 onChangeText={setMinPrice}
@@ -108,7 +110,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
               <Text style={{ color: THEME.colors.textMuted }}>—</Text>
               <TextInput
                 style={styles.priceInput}
-                placeholder="Gacha (max)"
+                placeholder={t.fltMax}
                 keyboardType="numeric"
                 value={maxPrice}
                 onChangeText={setMaxPrice}
@@ -116,7 +118,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
             </View>
 
             {/* Condition */}
-            <Text style={styles.label}>Mahsulot holati</Text>
+            <Text style={styles.label}>{t.fltCondition}</Text>
             <View style={styles.chipsRow}>
               {CONDITIONS.map((c) => {
                 const active = condition === c.id;
@@ -126,7 +128,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
                     style={[styles.chip, active && styles.chipActive]}
                     onPress={() => setCondition(c.id)}
                   >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{c.label}</Text>
+                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{t[c.labelKey]}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -135,8 +137,8 @@ export const FilterModal: React.FC<FilterModalProps> = ({
             {/* Negotiable / Swap only */}
             <View style={styles.switchRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Faqat kelishiladigan / almashish</Text>
-                <Text style={styles.switchSub}>Aniq narxli e'lonlarni yashirish</Text>
+                <Text style={styles.switchTitle}>{t.fltNegotiableTitle}</Text>
+                <Text style={styles.switchSub}>{t.fltNegotiableSub}</Text>
               </View>
               <Switch
                 value={negotiableOnly}
@@ -148,7 +150,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
 
           <View style={styles.footer}>
             <TouchableOpacity style={styles.resetBtn} onPress={handleReset}>
-              <Text style={styles.resetText}>Tozalash</Text>
+              <Text style={styles.resetText}>{t.fltReset}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.applyBtn}
@@ -157,7 +159,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
                 onClose();
               }}
             >
-              <Text style={styles.applyText}>Qo'llash</Text>
+              <Text style={styles.applyText}>{t.fltApply}</Text>
             </TouchableOpacity>
           </View>
         </View>

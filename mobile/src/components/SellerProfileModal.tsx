@@ -6,6 +6,7 @@ import { Product } from '../types';
 import { api } from '../api/client';
 import { formatPrice } from '../utils/formatters';
 import { WebModalFrame } from './WebModalFrame';
+import { useTranslation } from '../locales/i18n';
 
 interface SellerProfileModalProps {
   sellerId: string | null;
@@ -20,12 +21,14 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
   onClose,
   onSelectProduct,
 }) => {
+  const { t } = useTranslation();
   const [profile, setProfile] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     if (visible && sellerId) {
       setIsLoading(true);
+      setProfile(null);
       api
         .getUserProfile(sellerId)
         .then((data) => setProfile(data))
@@ -44,7 +47,7 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
             </TouchableOpacity>
-            <Text style={styles.headerTitle}>Sotuvchi Profili</Text>
+            <Text style={styles.headerTitle}>{t.sellerProfile}</Text>
             <View style={{ width: 32 }} />
           </View>
 
@@ -54,7 +57,7 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
             </View>
           ) : !profile ? (
             <View style={styles.loaderCenter}>
-              <Text style={styles.emptyText}>Foydalanuvchi topilmadi</Text>
+              <Text style={styles.emptyText}>{t.spNotFound}</Text>
             </View>
           ) : (
             <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
@@ -74,7 +77,7 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
                       {profile.isPhoneVerified && (
                         <View style={styles.verifiedBadge}>
                           <Ionicons name="checkmark-circle" size={13} color={THEME.colors.safeGreen} />
-                          <Text style={styles.verifiedText}>Tasdiqlangan</Text>
+                          <Text style={styles.verifiedText}>{t.spVerified}</Text>
                         </View>
                       )}
                       <View style={styles.ratingBadge}>
@@ -88,17 +91,17 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
                 <View style={styles.statsRow}>
                   <View style={styles.statBox}>
                     <Text style={styles.statVal}>{profile.successfulSalesCount ?? 0}</Text>
-                    <Text style={styles.statLabel}>Sotuvlar</Text>
+                    <Text style={styles.statLabel}>{t.spSales}</Text>
                   </View>
                   <View style={styles.statBox}>
                     <Text style={styles.statVal}>{profile.successfulBuysCount ?? 0}</Text>
-                    <Text style={styles.statLabel}>Xaridlar</Text>
+                    <Text style={styles.statLabel}>{t.spBuys}</Text>
                   </View>
                   <View style={styles.statBox}>
                     <Text style={[styles.statVal, { color: THEME.colors.alertRed }]}>
                       {profile.unresolvedReportsCount ?? 0}
                     </Text>
-                    <Text style={styles.statLabel}>Shikoyatlar</Text>
+                    <Text style={styles.statLabel}>{t.spReports}</Text>
                   </View>
                 </View>
               </View>
@@ -106,10 +109,10 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
               {/* Active Listings */}
               <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>
-                  Faol E'lonlar ({profile.productsListed?.length || 0})
+                  {t.spActiveListings.replace('{n}', String(profile.productsListed?.length || 0))}
                 </Text>
                 {!profile.productsListed || profile.productsListed.length === 0 ? (
-                  <Text style={styles.emptyText}>Hozircha faol e'lonlar yo'q</Text>
+                  <Text style={styles.emptyText}>{t.spNoListings}</Text>
                 ) : (
                   profile.productsListed.map((prod: Product) => (
                     <TouchableOpacity
@@ -137,15 +140,15 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
               {/* Reviews */}
               <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>
-                  Tasdiqlangan Sharhlar ({profile.reviewsReceived?.length || 0})
+                  {t.spReviews.replace('{n}', String(profile.reviewsReceived?.length || 0))}
                 </Text>
                 {!profile.reviewsReceived || profile.reviewsReceived.length === 0 ? (
-                  <Text style={styles.emptyText}>Hali sharhlar yo'q</Text>
+                  <Text style={styles.emptyText}>{t.spNoReviews}</Text>
                 ) : (
                   profile.reviewsReceived.map((rev: any) => (
                     <View key={rev.id} style={styles.reviewBox}>
                       <View style={styles.reviewHeader}>
-                        <Text style={styles.reviewAuthor}>{rev.author?.fullName || 'Foydalanuvchi'}</Text>
+                        <Text style={styles.reviewAuthor}>{rev.author?.fullName || t.spAnonymous}</Text>
                         <Text style={styles.reviewStars}>{'⭐'.repeat(rev.rating)}</Text>
                       </View>
                       {rev.comment ? <Text style={styles.reviewComment}>"{rev.comment}"</Text> : null}
