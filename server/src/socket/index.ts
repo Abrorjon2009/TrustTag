@@ -1,7 +1,6 @@
 import { Server, Socket } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import { prisma } from '../db';
-import { JWT_SECRET } from '../middleware/auth';
+import { verifyAccessToken } from '../middleware/auth';
 
 const MAX_MESSAGE_LENGTH = 2000;
 
@@ -33,9 +32,9 @@ export function setupSocketHandlers(io: Server) {
     const token = socket.handshake.auth?.token;
     if (typeof token !== 'string' || !token) return next();
     try {
-      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+      const userId = verifyAccessToken(token);
       const user = await prisma.user.findUnique({
-        where: { id: decoded.userId },
+        where: { id: userId },
         select: { id: true, isAdmin: true, isBanned: true },
       });
       if (!user || user.isBanned) return next(new Error('UNAUTHORIZED'));
