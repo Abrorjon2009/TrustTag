@@ -16,6 +16,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { io } from '../index';
+import { sendPush } from './pushService';
 
 export const CENTRAL_VAULT_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -386,6 +387,15 @@ export async function announceTradeEvent(a: TradeAnnouncement) {
     }
   } catch (err) {
     console.warn(`Non-blocking socket emit error (trade ${a.tradeId}):`, err);
+  }
+
+  if (a.notify) {
+    // Phone push for users who aren't looking at the app. sendPush never throws.
+    void sendPush(a.notify.userIds, {
+      title: a.notify.title,
+      body: a.notify.message,
+      data: { tradeId: a.tradeId, type: a.notify.type },
+    });
   }
 }
 

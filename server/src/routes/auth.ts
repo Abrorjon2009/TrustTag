@@ -1338,6 +1338,7 @@ router.post('/delete-account', requireAuth, async (req: AuthRequest, res) => {
         googleId: null,
         telegramId: null,
         telegramUsername: null,
+        firebaseUid: null, // holds the Expo push token
         isBanned: true,
         refreshToken: null,
       },

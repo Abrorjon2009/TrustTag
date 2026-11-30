@@ -1,6 +1,7 @@
 import { Server, Socket } from 'socket.io';
 import { prisma } from '../db';
 import { verifyAccessToken } from '../middleware/auth';
+import { sendPush } from '../services/pushService';
 
 const MAX_MESSAGE_LENGTH = 2000;
 
@@ -132,6 +133,19 @@ export function setupSocketHandlers(io: Server) {
           },
         });
         io.to(`user_${recipientId}`).emit('notification', { tradeSessionId });
+
+        // Phone push, unless the recipient already has this chat open.
+        const inRoom = await io.in(`trade_${tradeSessionId}`).fetchSockets();
+        const recipientWatching = inRoom.some(
+          (s) => (s.data.user as SocketUser | undefined)?.userId === recipientId
+        );
+        if (!recipientWatching) {
+          void sendPush([recipientId], {
+            title: `💬 ${msg.sender.fullName}`,
+            body: `${trade.product.title}: ${text.slice(0, 120)}`,
+            data: { tradeId: tradeSessionId, type: 'NEW_MESSAGE' },
+          });
+        }
       } catch (err) {
         console.error('Socket send_message error:', err);
       }

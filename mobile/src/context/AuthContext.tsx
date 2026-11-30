@@ -2,6 +2,10 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User } from '../types';
 import { api, setAuthToken } from '../api/client';
 import { readItem, writeItem, removeItem } from './sessionStorage';
+import {
+  registerForPushNotifications,
+  unregisterPushNotifications,
+} from '../utils/pushNotifications';
 
 interface AuthContextType {
   currentUser: User | null;
@@ -115,7 +119,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await writeItem(STORAGE_KEY_USER, JSON.stringify(user));
   };
 
+  // Register this device for pushes whenever a session starts (login or restore).
+  useEffect(() => {
+    if (token) void registerForPushNotifications();
+  }, [token]);
+
   const logout = () => {
+    // Fires the request with the current token before clearSession drops it.
+    unregisterPushNotifications();
     void clearSession();
   };
 

@@ -42,6 +42,7 @@ import { AuthModal } from './src/components/AuthModal';
 import { FilterModal, ProductFilters } from './src/components/FilterModal';
 import { SellerProfileModal } from './src/components/SellerProfileModal';
 import { EditProfileModal } from './src/components/EditProfileModal';
+import { listenForTradeTaps } from './src/utils/pushNotifications';
 
 const EMPTY_FILTERS: ProductFilters = { minPrice: '', maxPrice: '', condition: '', negotiableOnly: false };
 
@@ -244,6 +245,12 @@ function MainApp() {
       fetchUserProfile();
     }
   }, [currentUser]);
+
+  // Tapping a push notification opens that trade's chat (signed-in users only).
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    return listenForTradeTaps((tradeId) => setActiveTradeId(tradeId));
+  }, [currentUser?.id]);
 
   useEffect(() => {
     if (activeTab === 'MY_TRADES') {

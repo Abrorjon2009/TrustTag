@@ -4,6 +4,7 @@ import { io } from '../index';
 import { lockFunds, releaseToSeller, refundToBuyer, announceTradeEvent, announceClosedNegotiations, announceDeposit, sendEscrowError, formatUzs } from '../services/escrowService';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 import { parsePaging } from '../utils/pagination';
+import { sendPush } from '../services/pushService';
 
 // Chat history returned with a trade: the most recent N messages.
 const CHAT_HISTORY_LIMIT = 200;
@@ -173,6 +174,11 @@ router.post('/start', requireAuth, async (req: AuthRequest, res) => {
         },
       });
       io.to(`user_${product.sellerId}`).emit('notification', { tradeId: trade.id });
+      void sendPush([product.sellerId], {
+        title: '💬 Yangi Savdo Taklifi!',
+        body: `"${product.title}" bo'yicha ${numericPrice.toLocaleString()} so'mga xavfsiz savdo suhbati boshlandi.`,
+        data: { tradeId: trade.id, type: 'NEW_MESSAGE' },
+      });
     }
 
     res.json(trade);

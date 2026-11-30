@@ -3,6 +3,7 @@ import { prisma } from '../db';
 import { requireAuth, optionalAuth, AuthRequest } from '../middleware/auth';
 import { parsePaging } from '../utils/pagination';
 import { CENTRAL_VAULT_ID } from '../services/escrowService';
+import { PUSH_TOKEN_PATTERN, registerPushToken, clearPushToken } from '../services/pushService';
 
 const router = Router();
 
@@ -291,6 +292,32 @@ router.post('/:id/notifications/mark-read', requireAuth, async (req: AuthRequest
   } catch (error) {
     console.error('Mark read error:', error);
     res.status(500).json({ error: 'Failed to mark notifications read' });
+  }
+});
+
+// POST /api/users/push-token - Register this device's Expo push token for the signed-in user.
+router.post('/push-token', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!PUSH_TOKEN_PATTERN.test(token) || token.length > 200) {
+      return res.status(400).json({ error: 'Invalid push token', code: 'INVALID_PUSH_TOKEN' });
+    }
+    await registerPushToken(req.userId!, token);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Register push token error:', error);
+    res.status(500).json({ error: 'Failed to register push token' });
+  }
+});
+
+// DELETE /api/users/push-token - Stop pushes to the signed-in user's device (on logout).
+router.delete('/push-token', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await clearPushToken(req.userId!);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Clear push token error:', error);
+    res.status(500).json({ error: 'Failed to clear push token' });
   }
 });
 

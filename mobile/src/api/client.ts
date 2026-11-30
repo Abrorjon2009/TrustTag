@@ -358,4 +358,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ notificationId }),
     }),
+
+  // Push notifications (one device per account; the server keeps the latest token)
+  registerPushToken: (token: string) =>
+    request<{ success: boolean }>('/users/push-token', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+
+  unregisterPushToken: () =>
+    request<{ success: boolean }>('/users/push-token', { method: 'DELETE' }),
 };
