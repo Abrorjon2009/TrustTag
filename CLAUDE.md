@@ -65,4 +65,4 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 ## Current work
 Roadmap: phase 1 security/money → 2 broken features → 3 missing features (Payme/Click, image storage, push) → 4 UI + Expo Router → 5 tests/CI.
 Phase 1 is complete and merged to `main` (befb930, deployed to Render). Its leftovers and user to-dos are in the auto-memory file `phase1-escrow-plan.md`.
-Phase 2 is complete on branch `phase-2-fixes` (local, not pushed, not merged to `main`). Item commits and follow-ups are in the auto-memory file `phase2-plan.md`. Pagination helper: `server/src/utils/pagination.ts` (`parsePaging`). Ask the user before pushing/merging and before starting phase 3.
+Phase 2 is complete and merged to `main` (2597336). Payme/Click is deferred to the very end of the roadmap; work only on items with no outside signup needed. Item commits and follow-ups are in the auto-memory file `phase2-plan.md`. Pagination helper: `server/src/utils/pagination.ts` (`parsePaging`). Ask the user before pushing/merging and before starting phase 3.
