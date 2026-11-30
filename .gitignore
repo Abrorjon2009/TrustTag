@@ -14,3 +14,7 @@ page.html
 server/uploads/
 
 
+
+# Firebase service-account keys (FCM V1) are SECRET; never commit
+*-firebase-adminsdk-*.json
+fcm-service-account*.json
