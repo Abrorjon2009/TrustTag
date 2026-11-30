@@ -35,7 +35,17 @@ app.use(cors());
 app.use(express.json());
 
 // Serve uploaded media statically
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+// nosniff + sandbox CSP so a file can never execute as a page, even one uploaded
+// before the type whitelist existed.
+app.use(
+  '/uploads',
+  express.static(path.join(__dirname, '../uploads'), {
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    },
+  })
+);
 
 // API Routes
 app.use('/api/auth', authRouter);

@@ -1,9 +1,9 @@
-import { Router } from 'express';
+import { Router, RequestHandler } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
-import { optionalAuth, AuthRequest } from '../middleware/auth';
+import { requireAuth } from '../middleware/auth';
 
 const router = Router();
 
@@ -13,34 +13,63 @@ if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-// Multer disk storage config
+// Allowed raster image types. The stored extension comes from this map, never from
+// the client's filename, so nothing like .html or .svg (stored XSS) can be served back.
+const ALLOWED_MIME_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, UPLOADS_DIR);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+    const ext = ALLOWED_MIME_EXT[file.mimetype.toLowerCase()] ?? '.jpg';
     cb(null, `img_${Date.now()}_${uuidv4().slice(0, 8)}${ext}`);
   },
 });
 
+class UploadRejected extends Error {}
+
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB max
+  limits: { fileSize: 10 * 1024 * 1024, files: 8 }, // 10MB per file
   fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
+    if (ALLOWED_MIME_EXT[file.mimetype.toLowerCase()]) {
       cb(null, true);
     } else {
-      cb(new Error('Only image files are allowed'));
+      cb(new UploadRejected('Only JPEG, PNG, WebP or GIF images are allowed'));
     }
   },
 });
 
-// POST /api/upload - Single image upload
-router.post('/', upload.single('image'), (req, res) => {
+/** Runs a multer middleware and turns its errors into 400 JSON responses. */
+function handleUpload(mw: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    mw(req, res, (err?: unknown) => {
+      if (!err) return next();
+      if (err instanceof multer.MulterError) {
+        const code = err.code === 'LIMIT_FILE_SIZE' ? 'FILE_TOO_LARGE' : 'INVALID_UPLOAD';
+        return res.status(400).json({ error: err.message, code });
+      }
+      if (err instanceof UploadRejected) {
+        return res.status(400).json({ error: err.message, code: 'UNSUPPORTED_FILE_TYPE' });
+      }
+      console.error('Upload middleware error:', err);
+      return res.status(500).json({ error: 'Failed to upload image' });
+    });
+  };
+}
+
+// POST /api/upload - Single image upload (signed-in users only)
+router.post('/', requireAuth, handleUpload(upload.single('image')), (req, res) => {
   try {
     if (!req.file) {
-      return res.status(400).json({ error: 'No image file uploaded' });
+      return res.status(400).json({ error: 'No image file uploaded', code: 'NO_FILE' });
     }
 
     const host = req.get('host');
@@ -60,11 +89,11 @@ router.post('/', upload.single('image'), (req, res) => {
 });
 
 // POST /api/upload/multiple - Batch images upload (up to 8 photos for product listing)
-router.post('/multiple', upload.array('images', 8), (req, res) => {
+router.post('/multiple', requireAuth, handleUpload(upload.array('images', 8)), (req, res) => {
   try {
     const files = req.files as Express.Multer.File[];
     if (!files || files.length === 0) {
-      return res.status(400).json({ error: 'No files uploaded' });
+      return res.status(400).json({ error: 'No files uploaded', code: 'NO_FILE' });
     }
 
     const host = req.get('host');
@@ -83,4 +112,3 @@ router.post('/multiple', upload.array('images', 8), (req, res) => {
 });
 
 export default router;
-
