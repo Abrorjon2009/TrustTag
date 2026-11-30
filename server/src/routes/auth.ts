@@ -1068,20 +1068,62 @@ router.post('/register-email', async (req, res) => {
 });
 
 // POST /api/auth/login-email - Direct login with email and password (no verification code sent)
+// Password brute-force guard: failed logins are counted per email and per IP in a
+// sliding window (in memory; single Render instance, resets on restart).
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS_PER_EMAIL = 10;
+const LOGIN_MAX_FAILS_PER_IP = 30;
+const loginFails = new Map<string, number[]>();
+
+function recentLoginFails(key: string, now: number): number[] {
+  const hits = (loginFails.get(key) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
+  if (hits.length) loginFails.set(key, hits);
+  else loginFails.delete(key);
+  return hits;
+}
+
+function isLoginLocked(emailKey: string, ipKey: string): boolean {
+  const now = Date.now();
+  return (
+    recentLoginFails(emailKey, now).length >= LOGIN_MAX_FAILS_PER_EMAIL ||
+    recentLoginFails(ipKey, now).length >= LOGIN_MAX_FAILS_PER_IP
+  );
+}
+
+function recordLoginFail(emailKey: string, ipKey: string) {
+  const now = Date.now();
+  if (loginFails.size > 20000) {
+    for (const key of loginFails.keys()) recentLoginFails(key, now);
+  }
+  for (const key of [emailKey, ipKey]) {
+    loginFails.set(key, [...recentLoginFails(key, now), now]);
+  }
+}
+
 router.post('/login-email', async (req, res) => {
   try {
     const { email, password } = req.body;
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return res.status(400).json({ error: 'Email va parol kiritilishi shart' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    const emailKey = `email:${cleanEmail}`;
+    const ipKey = `ip:${req.ip || 'unknown'}`;
+    if (isLoginLocked(emailKey, ipKey)) {
+      return res.status(429).json({
+        error: 'Juda ko\'p noto\'g\'ri urinish. Iltimos, 15 daqiqadan keyin qayta urinib ko\'ring yoki parolni tiklang.',
+        code: 'TOO_MANY_ATTEMPTS',
+      });
+    }
+
     const user = await prisma.user.findUnique({
       where: { email: cleanEmail },
       include: { wallet: true },
     });
 
     if (!user) {
+      recordLoginFail(emailKey, ipKey);
       return res.status(401).json({ error: 'Ushbu email bilan akkaunt topilmadi. Iltimos, avval ro\'yxatdan o\'ting.' });
     }
 
@@ -1098,8 +1140,10 @@ router.post('/login-email', async (req, res) => {
 
     const isMatch = verifyPassword(password, user.passwordHash);
     if (!isMatch) {
+      recordLoginFail(emailKey, ipKey);
       return res.status(401).json({ error: 'Noto\'g\'ri parol kiritildi' });
     }
+    loginFails.delete(emailKey);
 
     const { token, refreshToken } = generateTokens(user);
 
