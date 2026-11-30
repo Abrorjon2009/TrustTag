@@ -65,4 +65,4 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 ## Current work
 Roadmap: phase 1 security/money → 2 broken features → 3 missing features (Payme/Click, image storage, push) → 4 UI + Expo Router → 5 tests/CI.
 Phase 1 is complete and merged to `main` (befb930, deployed to Render). Its leftovers and user to-dos are in the auto-memory file `phase1-escrow-plan.md`.
-Phase 2 is in progress. Item 1 (native token persistence, 4fea69c) is on `phase-1-security` only. The item list, findings and resume point are in the auto-memory file `phase2-plan.md`. Ask the user before starting phase 3.
+Phase 2 is complete on branch `phase-2-fixes` (local, not pushed, not merged to `main`). Item commits and follow-ups are in the auto-memory file `phase2-plan.md`. Pagination helper: `server/src/utils/pagination.ts` (`parsePaging`). Ask the user before pushing/merging and before starting phase 3.
