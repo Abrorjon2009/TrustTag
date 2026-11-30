@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../db';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { parsePaging } from '../utils/pagination';
 
 const router = Router();
 
@@ -75,15 +76,50 @@ router.get('/', async (req, res) => {
       where.pricingType = { in: ['NEGOTIABLE', 'TRADE_SWAP'] };
     }
 
-    // Sorting
-    let orderBy: any = { createdAt: 'desc' };
-    if (sort === 'price_asc') orderBy = { price: 'asc' };
-    else if (sort === 'price_desc') orderBy = { price: 'desc' };
+    // Smart Location Filter — done in SQL so pagination stays correct.
+    const toId = (v: unknown) => {
+      const n = parseInt(String(v ?? ''), 10);
+      return Number.isFinite(n) ? n : null;
+    };
+    const regId = toId(customerRegionId);
+    const distId = toId(customerDistrictId);
+    const cityId = toId(customerCityId);
 
-    // Fetch candidate products
+    if (regId || distId || cityId) {
+      const locationOr: any[] = [
+        // Online products and whole-country delivery reach everyone
+        { productType: 'ONLINE' },
+        { deliveryScope: 'WHOLE_COUNTRY' },
+      ];
+      // Item physically located in the customer's most specific area
+      if (cityId) locationOr.push({ itemCityId: cityId });
+      else if (distId) locationOr.push({ itemDistrictId: distId });
+      else if (regId) locationOr.push({ itemRegionId: regId });
+
+      // Custom delivery reach rules
+      const reachOr: any[] = [];
+      if (regId) reachOr.push({ regionId: regId, isEntireRegion: true });
+      if (distId) reachOr.push({ districtId: distId, isEntireDistrict: true });
+      if (cityId) reachOr.push({ cityId });
+      if (reachOr.length > 0) {
+        locationOr.push({ deliveryScope: 'CUSTOM', deliveryReach: { some: { OR: reachOr } } });
+      }
+
+      where.AND = [...(where.AND || []), { OR: locationOr }];
+    }
+
+    // Sorting (id tiebreaker keeps pages stable)
+    let orderBy: any[] = [{ createdAt: 'desc' }, { id: 'desc' }];
+    if (sort === 'price_asc') orderBy = [{ price: 'asc' }, { id: 'asc' }];
+    else if (sort === 'price_desc') orderBy = [{ price: 'desc' }, { id: 'desc' }];
+
+    const { take, skip } = parsePaging(req.query, 30, 100);
+
     const products = await prisma.product.findMany({
       where,
       orderBy,
+      take,
+      skip,
       include: {
         seller: {
           select: {
@@ -101,51 +137,8 @@ router.get('/', async (req, res) => {
       },
     });
 
-    // Apply Smart Location Filter if customer location parameters are provided
-    const regId = customerRegionId ? parseInt(customerRegionId as string, 10) : null;
-    const distId = customerDistrictId ? parseInt(customerDistrictId as string, 10) : null;
-    const cityId = customerCityId ? parseInt(customerCityId as string, 10) : null;
-
-    let filtered = products;
-
-    if (regId || distId || cityId) {
-      filtered = products.filter((prod) => {
-        // 1. Online products are available everywhere
-        if (prod.productType === 'ONLINE') return true;
-
-        // 2. Whole country delivery can reach anywhere
-        if (prod.deliveryScope === 'WHOLE_COUNTRY') return true;
-
-        // 3. Local item location match (in-person)
-        if (cityId && prod.itemCityId === cityId) return true;
-        if (!cityId && distId && prod.itemDistrictId === distId) return true;
-        if (!cityId && !distId && regId && prod.itemRegionId === regId) return true;
-
-        // 4. Custom delivery reach rule matching
-        if (prod.deliveryScope === 'CUSTOM' && prod.deliveryReach && prod.deliveryReach.length > 0) {
-          return prod.deliveryReach.some((reach) => {
-            // Reaches entire region
-            if (regId && reach.regionId === regId && reach.isEntireRegion) {
-              return true;
-            }
-            // Reaches entire district
-            if (distId && reach.districtId === distId && reach.isEntireDistrict) {
-              return true;
-            }
-            // Reaches specific city
-            if (cityId && reach.cityId === cityId) {
-              return true;
-            }
-            return false;
-          });
-        }
-
-        return false;
-      });
-    }
-
     // Format products for client consumption (parse image arrays and delivery methods)
-    const formatted = filtered.map((p) => ({
+    const formatted = products.map((p) => ({
       ...p,
       images: safeJsonParse(p.images, []),
       deliveryMethods: safeJsonParse(p.deliveryMethods, []),
@@ -303,7 +296,8 @@ router.get('/seller/:sellerId', async (req, res) => {
         sellerId: req.params.sellerId,
         status: { not: 'ARCHIVED' },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...parsePaging(req.query, 100, 100),
       include: {
         itemRegion: true,
         itemDistrict: true,

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../db';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { parsePaging } from '../utils/pagination';
 import {
   Tx,
   TX_OPTIONS,
@@ -187,7 +188,8 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
         accused: { select: { id: true, fullName: true, phoneNumber: true, email: true } },
         evidence: true,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...parsePaging(req.query, 100, 200),
     });
 
     res.json(disputes);

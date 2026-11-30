@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -40,6 +40,8 @@ import { AdminDisputeModal } from './src/components/AdminDisputeModal';
 import { NotificationModal } from './src/components/NotificationModal';
 import { AuthModal } from './src/components/AuthModal';
 
+const PRODUCTS_PAGE_SIZE = 30;
+
 function MainApp() {
   const { currentUser, logout } = useAuth();
   const { selectedRegion, selectedDistrict, selectedCity } = useLocation();
@@ -58,6 +60,11 @@ function MainApp() {
   const [userProfileData, setUserProfileData] = useState<any>(null);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [hasMoreProducts, setHasMoreProducts] = useState(false);
+  const [isLoadingMoreProducts, setIsLoadingMoreProducts] = useState(false);
+  // Bumped on every fresh (page 0) fetch so stale responses are dropped.
+  const productsRequestId = useRef(0);
+  const loadingMoreRef = useRef(false);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -124,28 +131,61 @@ function MainApp() {
     }
   };
 
-  // Fetch Products based on all active filters
+  // Fetch Products based on all active filters (paged: PRODUCTS_PAGE_SIZE per request)
+  const buildProductParams = () => {
+    const params: any = {};
+    if (searchQuery) params.search = searchQuery;
+    if (selectedCategory && selectedCategory !== 'All') params.category = selectedCategory;
+    if (productTypeFilter !== 'ALL') params.productType = productTypeFilter;
+    if (sortBy) params.sort = sortBy;
+
+    // Smart Location Filter parameters
+    if (selectedRegion) params.customerRegionId = selectedRegion.id;
+    if (selectedDistrict) params.customerDistrictId = selectedDistrict.id;
+    if (selectedCity) params.customerCityId = selectedCity.id;
+    return params;
+  };
+
   const fetchProducts = async () => {
+    const reqId = ++productsRequestId.current;
     try {
       setIsLoadingProducts(true);
-      const params: any = {};
-      if (searchQuery) params.search = searchQuery;
-      if (selectedCategory && selectedCategory !== 'All') params.category = selectedCategory;
-      if (productTypeFilter !== 'ALL') params.productType = productTypeFilter;
-      if (sortBy) params.sort = sortBy;
-
-      // Smart Location Filter parameters
-      if (selectedRegion) params.customerRegionId = selectedRegion.id;
-      if (selectedDistrict) params.customerDistrictId = selectedDistrict.id;
-      if (selectedCity) params.customerCityId = selectedCity.id;
-
-      const data = await api.getProducts(params);
+      const data = await api.getProducts({ ...buildProductParams(), limit: PRODUCTS_PAGE_SIZE, offset: 0 });
+      if (reqId !== productsRequestId.current) return;
       setProducts(data);
+      setHasMoreProducts(data.length === PRODUCTS_PAGE_SIZE);
     } catch (err) {
       console.error('Failed to load products:', err);
     } finally {
-      setIsLoadingProducts(false);
-      setIsRefreshing(false);
+      if (reqId === productsRequestId.current) {
+        setIsLoadingProducts(false);
+        setIsRefreshing(false);
+      }
+    }
+  };
+
+  const loadMoreProducts = async () => {
+    if (!hasMoreProducts || isLoadingProducts || loadingMoreRef.current) return;
+    const reqId = productsRequestId.current;
+    loadingMoreRef.current = true;
+    setIsLoadingMoreProducts(true);
+    try {
+      const data = await api.getProducts({
+        ...buildProductParams(),
+        limit: PRODUCTS_PAGE_SIZE,
+        offset: products.length,
+      });
+      if (reqId !== productsRequestId.current) return; // filters changed meanwhile
+      setProducts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...data.filter((p: Product) => !seen.has(p.id))];
+      });
+      setHasMoreProducts(data.length === PRODUCTS_PAGE_SIZE);
+    } catch (err) {
+      console.error('Failed to load more products:', err);
+    } finally {
+      loadingMoreRef.current = false;
+      setIsLoadingMoreProducts(false);
     }
   };
 
@@ -236,6 +276,12 @@ function MainApp() {
           <ScrollView
             style={styles.feedScroll}
             showsVerticalScrollIndicator={false}
+            scrollEventThrottle={200}
+            onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
+              if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 600) {
+                loadMoreProducts();
+              }
+            }}
             refreshControl={
               <RefreshControl
                 refreshing={isRefreshing}
@@ -364,6 +410,10 @@ function MainApp() {
                     ))}
                 </View>
               </View>
+            )}
+
+            {isLoadingMoreProducts && (
+              <ActivityIndicator style={{ marginVertical: 16 }} color={THEME.colors.primary} />
             )}
 
             <View style={{ height: 90 }} />

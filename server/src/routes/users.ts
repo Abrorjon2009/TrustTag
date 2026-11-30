@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../db';
 import { requireAuth, optionalAuth, AuthRequest } from '../middleware/auth';
+import { parsePaging } from '../utils/pagination';
 import { CENTRAL_VAULT_ID } from '../services/escrowService';
 
 const router = Router();
@@ -194,7 +195,8 @@ router.get('/:id/favorites', requireAuth, async (req: AuthRequest, res) => {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...parsePaging(req.query, 100, 100),
     });
 
     const formatted = favorites.map((f) => ({

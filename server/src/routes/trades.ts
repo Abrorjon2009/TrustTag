@@ -3,6 +3,10 @@ import { prisma } from '../db';
 import { io } from '../index';
 import { lockFunds, releaseToSeller, refundToBuyer, announceTradeEvent, announceClosedNegotiations, announceDeposit, sendEscrowError, formatUzs } from '../services/escrowService';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { parsePaging } from '../utils/pagination';
+
+// Chat history returned with a trade: the most recent N messages.
+const CHAT_HISTORY_LIMIT = 200;
 
 const router = Router();
 
@@ -211,7 +215,8 @@ router.get('/:id', requireAuth, async (req: AuthRequest, res) => {
         },
         review: true,
         chatMessages: {
-          orderBy: { createdAt: 'asc' },
+          orderBy: { createdAt: 'desc' },
+          take: CHAT_HISTORY_LIMIT,
           include: {
             sender: {
               select: {
@@ -237,6 +242,7 @@ router.get('/:id', requireAuth, async (req: AuthRequest, res) => {
 
     res.json({
       ...trade,
+      chatMessages: [...trade.chatMessages].reverse(), // oldest → newest for the client
       product: {
         ...trade.product,
         images: JSON.parse(trade.product.images || '[]'),
@@ -269,7 +275,8 @@ router.get('/user/:userId', requireAuth, async (req: AuthRequest, res) => {
           take: 1,
         },
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      ...parsePaging(req.query, 100, 100),
     });
 
     const formatted = trades.map((t) => ({
@@ -308,7 +315,8 @@ router.get('/product/:productId', requireAuth, async (req: AuthRequest, res) => 
           take: 1,
         },
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      ...parsePaging(req.query, 100, 100),
     });
 
     const formatted = trades.map((t) => ({
