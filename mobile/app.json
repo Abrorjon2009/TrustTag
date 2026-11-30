@@ -37,6 +37,12 @@
     "plugins": [
       "expo-web-browser",
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "04049fc5-a681-4218-9044-78fe0eb7426d"
+      }
+    },
+    "owner": "trusttagg"
   }
 }
