@@ -72,9 +72,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const fetchUsers = async () => {
     try {
       const data = await api.getUsers();
-      setUsers(data);
-    } catch (err) {
-      console.error('Failed to load users:', err);
+      setUsers(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      // 403 in production: the demo account switcher is disabled, not an error.
+      setUsers([]);
+      if (err?.status !== 403) console.error('Failed to load users:', err);
     } finally {
       setIsLoading(false);
     }

@@ -1,13 +1,21 @@
 import { Router } from 'express';
 import { prisma } from '../db';
-import { requireAuth, AuthRequest } from '../middleware/auth';
+import { requireAuth, optionalAuth, AuthRequest } from '../middleware/auth';
 import { CENTRAL_VAULT_ID } from '../services/escrowService';
 
 const router = Router();
 
-// GET /api/users - List available demo users (safe public fields only)
-router.get('/', async (req, res) => {
+// Demo account switcher is only exposed outside production (or when explicitly enabled).
+const DEMO_USER_LIST_ENABLED =
+  process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEMO_AUTH === 'true';
+
+// GET /api/users - User directory for the demo switcher / admins. Public fields only:
+// never phone numbers, emails or wallet balances.
+router.get('/', optionalAuth, async (req: AuthRequest, res) => {
   try {
+    if (!DEMO_USER_LIST_ENABLED && !req.user?.isAdmin) {
+      return res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+    }
     const users = await prisma.user.findMany({
       where: {
         id: { not: CENTRAL_VAULT_ID },
@@ -15,23 +23,17 @@ router.get('/', async (req, res) => {
       },
       select: {
         id: true,
-        phoneNumber: true,
-        email: true,
         fullName: true,
         avatarUrl: true,
         isPhoneVerified: true,
         isEmailVerified: true,
         isAdmin: true,
-        isBanned: true,
-        authProvider: true,
-        telegramUsername: true,
         successfulSalesCount: true,
         successfulBuysCount: true,
-        unresolvedReportsCount: true,
         preferredLang: true,
-        wallet: true,
       },
       orderBy: { createdAt: 'asc' },
+      take: 100,
     });
     res.json(users);
   } catch (error) {
@@ -109,10 +111,11 @@ router.get('/:id', async (req, res) => {
 // POST /api/users/review - Submit verified trade review
 router.post('/review', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { tradeSessionId, targetUserId, rating, comment } = req.body;
+    const { tradeSessionId, rating, comment } = req.body;
     const authorId = req.userId!;
+    const ratingNum = parseInt(rating, 10);
 
-    if (!tradeSessionId || !targetUserId || !rating) {
+    if (!tradeSessionId || !Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
       return res.status(400).json({ error: 'Missing review parameters' });
     }
 
@@ -139,13 +142,16 @@ router.post('/review', requireAuth, async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'A review has already been submitted for this trade' });
     }
 
+    // The review target is always the other participant; never trust the client.
+    const targetUserId = trade.buyerId === authorId ? trade.sellerId : trade.buyerId;
+
     const review = await prisma.review.create({
       data: {
         tradeSessionId,
         authorId,
         targetUserId,
-        rating: parseInt(rating, 10),
-        comment: comment || '',
+        rating: ratingNum,
+        comment: typeof comment === 'string' ? comment.slice(0, 1000) : '',
       },
     });
 
@@ -260,8 +266,9 @@ router.post('/:id/notifications/mark-read', requireAuth, async (req: AuthRequest
     }
     const { notificationId } = req.body;
     if (notificationId) {
-      await prisma.notification.update({
-        where: { id: notificationId },
+      // Scoped to the owner so users can't touch other users' notifications.
+      await prisma.notification.updateMany({
+        where: { id: String(notificationId), userId: req.params.id },
         data: { isRead: true },
       });
     } else {
