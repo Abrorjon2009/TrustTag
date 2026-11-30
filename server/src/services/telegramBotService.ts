@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { prisma } from '../db';
 import jwt from 'jsonwebtoken';
 import { JWT_SECRET } from '../middleware/auth';
@@ -12,60 +13,67 @@ interface TelegramAuthSessionData {
   createdAt: number;
 }
 
-// In-memory cache of authenticated sessions (auto-expires in 10 minutes)
+export type TelegramSessionKind = 'auth' | 'phone';
+
+const SESSION_TTL_MS = 10 * 60 * 1000;
+const MAX_ISSUED_SESSIONS = 5000;
+const EXPIRED_LINK_REPLY =
+  `⌛ Bu havola eskirgan yoki allaqachon ishlatilgan.\n\nIltimos, TrustTag ilovasini oching va Telegram orqali kirish tugmasini qaytadan bosing.`;
+
+// Session IDs the server handed to an app instance (unguessable, single-use).
+// The bot only acts on IDs found here, so nobody can complete someone else's login
+// by guessing or reusing an ID.
+const issuedSessions = new Map<string, { kind: TelegramSessionKind; createdAt: number }>();
+
+// Completed logins waiting for the app to pick them up (consumed on first read).
 const activeSessions = new Map<string, TelegramAuthSessionData>();
 
-// In-memory map from chatId to pending phone session ID
-const pendingPhoneSessions = new Map<number, string>();
+// chatId -> issued phone session awaiting the user's contact
+const pendingPhoneSessions = new Map<number, { sessionId: string; createdAt: number }>();
 
-// In-memory map of actively polled sessions from the frontend: sessionId -> lastPolledTimestamp
-const activelyPolledSessions = new Map<string, number>();
-
-// Helper to cleanup expired sessions
-setInterval(() => {
+function pruneExpired() {
   const now = Date.now();
-  for (const [key, data] of activeSessions.entries()) {
-    if (now - data.createdAt > 10 * 60 * 1000) {
-      activeSessions.delete(key);
-    }
+  for (const [key, data] of issuedSessions) {
+    if (now - data.createdAt > SESSION_TTL_MS) issuedSessions.delete(key);
   }
-  for (const [key, time] of activelyPolledSessions.entries()) {
-    if (now - time > 5 * 60 * 1000) {
-      activelyPolledSessions.delete(key);
-    }
+  for (const [key, data] of activeSessions) {
+    if (now - data.createdAt > SESSION_TTL_MS) activeSessions.delete(key);
   }
-}, 60 * 1000);
-
-export function registerPolledSession(sessionId: string) {
-  if (sessionId) {
-    activelyPolledSessions.set(sessionId, Date.now());
+  for (const [key, data] of pendingPhoneSessions) {
+    if (now - data.createdAt > SESSION_TTL_MS) pendingPhoneSessions.delete(key);
   }
 }
 
-export function getLatestPolledSession(): string | null {
-  const now = Date.now();
-  let latestId: string | null = null;
-  let latestTime = 0;
-  for (const [id, time] of activelyPolledSessions.entries()) {
-    if (now - time < 3 * 60 * 1000 && time > latestTime) {
-      latestTime = time;
-      latestId = id;
-    }
+setInterval(pruneExpired, 60 * 1000).unref?.();
+
+/** Issues a fresh session ID for the Telegram deep link, or null when the store is full. */
+export function issueTelegramSession(kind: TelegramSessionKind): string | null {
+  if (issuedSessions.size >= MAX_ISSUED_SESSIONS) {
+    pruneExpired();
+    if (issuedSessions.size >= MAX_ISSUED_SESSIONS) return null;
   }
-  return latestId;
+  // 24 bytes -> 32 base64url chars; deep-link payload allows [A-Za-z0-9_-], max 64.
+  const id = crypto.randomBytes(24).toString('base64url');
+  issuedSessions.set(id, { kind, createdAt: Date.now() });
+  return id;
 }
 
-export function getTelegramSession(sessionId: string): TelegramAuthSessionData | null {
-  if (!sessionId || sessionId === 'latest') {
-    return null;
-  }
-  registerPolledSession(sessionId);
+/** Takes an issued session out of the pending set if it is valid for this flow. */
+function claimIssuedSession(sessionId: string, kind: TelegramSessionKind): boolean {
+  const s = issuedSessions.get(sessionId);
+  if (!s || s.kind !== kind || Date.now() - s.createdAt > SESSION_TTL_MS) return false;
+  issuedSessions.delete(sessionId);
+  return true;
+}
 
-  // Direct session match only (prevents cross-user session hijacking)
-  const direct = activeSessions.get(sessionId);
-  if (direct) return direct;
-
-  return null;
+/** Returns a completed login once; later calls with the same ID get null. */
+export function consumeTelegramSession(sessionId: string): TelegramAuthSessionData | null {
+  if (!sessionId) return null;
+  const data = activeSessions.get(sessionId);
+  if (!data) return null;
+  activeSessions.delete(sessionId);
+  if (Date.now() - data.createdAt > SESSION_TTL_MS) return null;
+  return data;
 }
 
 function generateTokens(user: { id: string; phoneNumber?: string | null; email?: string | null }) {
@@ -109,7 +117,7 @@ let updateOffset = 0;
 /**
  * Start lightweight Telegram Bot long polling
  */
-export function startTelegramBotPolling(io?: any) {
+export function startTelegramBotPolling() {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) {
     console.log('ℹ️ Telegram Bot Token not set. Telegram Bot polling disabled.');
@@ -136,7 +144,7 @@ export function startTelegramBotPolling(io?: any) {
         if (data.ok && Array.isArray(data.result) && data.result.length > 0) {
           for (const update of data.result) {
             updateOffset = update.update_id + 1;
-            await handleTelegramUpdate(update, token, io);
+            await handleTelegramUpdate(update, token);
           }
         }
         await new Promise((r) => setTimeout(r, 300));
@@ -150,14 +158,14 @@ export function startTelegramBotPolling(io?: any) {
   poll().catch((err) => {
     console.error('Telegram polling error:', err);
     isPolling = false;
-    setTimeout(() => startTelegramBotPolling(io), 3000);
+    setTimeout(() => startTelegramBotPolling(), 3000);
   });
 }
 
 /**
  * Handle incoming Telegram messages (Text, Commands, Contact sharing)
  */
-async function handleTelegramUpdate(update: any, token: string, io?: any) {
+async function handleTelegramUpdate(update: any, token: string) {
   const message = update.message;
   if (!message) return;
 
@@ -222,13 +230,33 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
   if (message.contact) {
     const ackId = await sendInstantAck();
 
-    let rawPhone = message.contact.phone_number.trim();
+    // Only the sender's own contact counts: a forwarded/shared contact card of
+    // someone else would otherwise log the sender into that person's account.
+    if (!from || message.contact.user_id !== from.id) {
+      await sendOrEditReply(
+        ackId,
+        `⚠️ Iltimos, faqat <b>o'zingizning</b> telefon raqamingizni pastdagi tugma orqali yuboring.`
+      );
+      return;
+    }
+
+    const pending = pendingPhoneSessions.get(chatId);
+    if (!pending || Date.now() - pending.createdAt > SESSION_TTL_MS) {
+      pendingPhoneSessions.delete(chatId);
+      await sendOrEditReply(
+        ackId,
+        `⌛ Sessiya topilmadi yoki muddati tugagan. Iltimos, TrustTag ilovasidan qaytadan "Telegram orqali tasdiqlash" tugmasini bosing.`
+      );
+      return;
+    }
+    const sessionId = pending.sessionId;
+
+    let rawPhone = String(message.contact.phone_number || '').trim();
     if (!rawPhone.startsWith('+')) {
       rawPhone = '+' + rawPhone;
     }
 
-    const sessionId = pendingPhoneSessions.get(chatId) || getLatestPolledSession() || `phone_${Date.now()}`;
-    const tgId = from ? String(from.id) : null;
+    const tgId = String(from.id);
     const tgUsername = from?.username ? from.username.replace(/^@/, '').trim() : null;
     const tgFullName = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || 'Foydalanuvchi';
 
@@ -242,6 +270,12 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
         },
         include: { wallet: true },
       });
+
+      if (user?.isBanned) {
+        pendingPhoneSessions.delete(chatId);
+        await sendOrEditReply(ackId, `⛔ Ushbu hisob bloklangan.`, { remove_keyboard: true });
+        return;
+      }
 
       const isNewUser = !user;
 
@@ -291,21 +325,8 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
         createdAt: Date.now(),
       };
 
+      // Picked up once by the app via GET /auth/telegram/check-session.
       activeSessions.set(sessionId, sessionData);
-
-      // Emit via WebSockets
-      if (io) {
-        io.emit(`telegram_auth_success_${sessionId}`, {
-          success: true,
-          isNewUser,
-          user: formattedUser,
-          token: userJwt,
-          refreshToken,
-          phoneNumber: rawPhone,
-          message: `Telefon raqamingiz muvaffaqiyatli tasdiqlandi: ${rawPhone}`,
-        });
-      }
-
       pendingPhoneSessions.delete(chatId);
 
       const reply = `✅ <b>Telefon raqamingiz tasdiqlandi!</b>\n\n📱 <code>${rawPhone}</code>\n\n🛡️ TrustTag hisobingizga muvaffaqiyatli bog'landi. Endi ilovaga qaytishingiz mumkin — tizimga kirdingiz!`;
@@ -315,16 +336,21 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
       return;
     } catch (err: any) {
       console.error('Error handling contact sharing:', err);
+      await sendOrEditReply(ackId, `❌ Xatolik yuz berdi. Iltimos, birozdan so'ng qayta urinib ko'ring.`);
     }
+    return;
   }
 
-  // 3. Handle "/start phone_<sessionId>" - Prompt for contact sharing
+  // 3. Handle "/start phone_<sessionId>" - Prompt for contact sharing.
+  // The id must be one the server issued via POST /auth/telegram/session.
   if (text.startsWith('/start phone_')) {
     const ackId = await sendInstantAck();
-    const sessionId = text.replace('/start phone_', '').trim();
-    if (sessionId) {
-      pendingPhoneSessions.set(chatId, sessionId);
+    const sessionId = text.slice('/start phone_'.length).trim();
+    if (!sessionId || !claimIssuedSession(sessionId, 'phone')) {
+      await sendOrEditReply(ackId, EXPIRED_LINK_REPLY, { remove_keyboard: true });
+      return;
     }
+    pendingPhoneSessions.set(chatId, { sessionId, createdAt: Date.now() });
 
     const promptText = `🛡️ <b>TrustTag Xavfsiz Savdo</b>\n\nTelefon raqamingizni bepul va 1 bosishda tasdiqlash uchun pastdagi <b>"📱 Telefon raqamimni yuborish"</b> tugmasini bosing:`;
 
@@ -353,34 +379,32 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
     return;
   }
 
-  // 4. Handle "/start auth_<sessionId>" OR bare "/start" (when an app session is waiting!)
-  let targetSessionId: string | null = null;
+  // 4. Handle "/start auth_<sessionId>". The id must be one the server issued via
+  // POST /auth/telegram/session; a bare "/start" just gets the welcome message.
   if (text.startsWith('/start auth_')) {
-    targetSessionId = text.replace('/start auth_', '').trim();
-  } else if (text === '/start' || text.startsWith('/start')) {
-    // If user just typed /start, see if there is an active session waiting in the app!
-    targetSessionId = getLatestPolledSession();
-  }
-
-  if (targetSessionId) {
-    // Immediately send ⌛ emoji so user gets instant response!
     const ackId = await sendInstantAck();
+    const targetSessionId = text.slice('/start auth_'.length).trim();
+    if (!from || !targetSessionId || !claimIssuedSession(targetSessionId, 'auth')) {
+      await sendOrEditReply(ackId, EXPIRED_LINK_REPLY, { remove_keyboard: true });
+      return;
+    }
 
     try {
-      const tgId = from ? String(from.id) : null;
-      const tgUsername = from?.username ? from.username.replace(/^@/, '').trim() : null;
-      const tgFullName = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || (tgUsername ? `@${tgUsername}` : 'Telegram User');
+      const tgId = String(from.id);
+      const tgUsername = from.username ? String(from.username).replace(/^@/, '').trim() : null;
+      const tgFullName = [from.first_name, from.last_name].filter(Boolean).join(' ') || (tgUsername ? `@${tgUsername}` : 'Telegram User');
 
-      // Find or create user
+      // Match on the immutable Telegram id only: usernames can be changed and
+      // re-claimed by someone else.
       let user = await prisma.user.findFirst({
-        where: {
-          OR: [
-            ...(tgId ? [{ telegramId: tgId }] : []),
-            ...(tgUsername ? [{ telegramUsername: tgUsername }] : []),
-          ],
-        },
+        where: { telegramId: tgId },
         include: { wallet: true },
       });
+
+      if (user?.isBanned) {
+        await sendOrEditReply(ackId, `⛔ Ushbu hisob bloklangan.`, { remove_keyboard: true });
+        return;
+      }
 
       const isNewUser = !user;
 
@@ -425,21 +449,8 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
         createdAt: Date.now(),
       };
 
+      // Picked up once by the app via GET /auth/telegram/check-session.
       activeSessions.set(targetSessionId, sessionData);
-
-      // Emit via WebSockets for instant realtime login
-      if (io) {
-        io.emit(`telegram_auth_success_${targetSessionId}`, {
-          success: true,
-          isNewUser,
-          user: formattedUser,
-          token: userJwt,
-          refreshToken,
-          message: isNewUser
-            ? `Telegram orqali yangi hisob ochildi: ${user.fullName}`
-            : `Telegram orqali kirdingiz: ${user.fullName}`,
-        });
-      }
 
       // Send confirmation message to user on Telegram (morphing ⌛ into the final reply)
       const replyText = `✅ <b>Assalomu alaykum, ${tgFullName}!</b>\n\n🛡️ TrustTag hisobingiz muvaffaqiyatli tasdiqlandi!\n\n${
@@ -451,6 +462,7 @@ async function handleTelegramUpdate(update: any, token: string, io?: any) {
       console.log(`🤖 Telegram Bot Authenticated: ${tgFullName} (@${tgUsername || tgId}) for session ${targetSessionId}`);
     } catch (err: any) {
       console.error('Error in handleTelegramUpdate:', err);
+      await sendOrEditReply(ackId, `❌ Xatolik yuz berdi. Iltimos, birozdan so'ng qayta urinib ko'ring.`);
     }
     return;
   }

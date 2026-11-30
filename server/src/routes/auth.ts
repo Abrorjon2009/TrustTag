@@ -8,7 +8,7 @@ import { hashPassword, verifyPassword } from '../utils/security';
 import { newUserWalletCreate } from '../utils/wallet';
 import { sendOtpEmail } from '../services/emailService';
 import { sendSmsCode } from '../services/smsService';
-import { getTelegramSession } from '../services/telegramBotService';
+import { consumeTelegramSession, issueTelegramSession } from '../services/telegramBotService';
 
 const router = Router();
 const googleOAuthClient = new OAuth2Client();
@@ -563,17 +563,31 @@ router.post('/google', async (req, res) => {
 // 3. OPTION B: TELEGRAM LOGIN & SIGN-UP
 // ==========================================
 
-// GET /api/auth/telegram/check-session - Poll active Telegram authentication session
+// POST /api/auth/telegram/session - Issue a single-use session id for the bot deep link
+router.post('/telegram/session', (req, res) => {
+  const type = req.body?.type;
+  if (type !== 'auth' && type !== 'phone') {
+    return res.status(400).json({ error: 'type must be "auth" or "phone"', code: 'INVALID_TYPE' });
+  }
+  const sessionId = issueTelegramSession(type);
+  if (!sessionId) {
+    return res.status(503).json({ error: 'Too many pending Telegram logins, try again shortly', code: 'TRY_AGAIN_LATER' });
+  }
+  res.json({ sessionId });
+});
+
+// GET /api/auth/telegram/check-session - Poll a Telegram login started with POST /telegram/session.
+// A completed session is handed out once and then deleted.
 router.get('/telegram/check-session', (req, res) => {
   const { sessionId } = req.query;
-  const sId = sessionId ? String(sessionId) : 'latest';
+  if (typeof sessionId !== 'string' || !sessionId) {
+    return res.status(400).json({ error: 'sessionId is required', code: 'SESSION_ID_REQUIRED' });
+  }
 
-  const session = getTelegramSession(sId);
+  const session = consumeTelegramSession(sessionId);
   if (!session) {
     return res.json({ authenticated: false });
   }
-
-  console.log(`✅ [CHECK-SESSION] Authenticated session fulfilled for: "${sId}" -> ${session.user.fullName}`);
 
   res.json({
     authenticated: true,
@@ -604,18 +618,26 @@ router.post('/telegram', async (req, res) => {
 
     const botToken = process.env.TELEGRAM_BOT_TOKEN;
 
-    // Cryptographically verify official Telegram Login Widget data
-    if (botToken && (hash || IS_PROD || process.env.ALLOW_DEMO_AUTH !== 'true')) {
+    // Unsigned payloads are only accepted in local demo mode. Everywhere else the
+    // Login Widget signature is mandatory; a missing bot token must not turn the
+    // check off (that would let anyone log in as any Telegram id).
+    const demoUnsigned = !IS_PROD && process.env.ALLOW_DEMO_AUTH === 'true' && !hash;
+    if (!demoUnsigned) {
+      if (!botToken) {
+        return res.status(503).json({ error: 'Telegram login is not configured', code: 'TELEGRAM_NOT_CONFIGURED' });
+      }
       const isValid = verifyTelegramHash(
         { id, first_name, last_name, username, photo_url, auth_date, hash },
         botToken
       );
-      if (!isValid) {
+      if (!isValid || !id) {
         return res.status(401).json({ error: 'Telegram ma\'lumotlari haqiqiyligi tasdiqlanmadi (yaroqsiz imzo)' });
       }
     }
 
-    const targetTelegramId = id ? String(id).trim() : (telegramId ? String(telegramId).trim() : null);
+    // Signed requests identify the user by the signed id only; the unsigned
+    // telegramId / username fallbacks exist for local demo mode.
+    const targetTelegramId = id ? String(id).trim() : (demoUnsigned && telegramId ? String(telegramId).trim() : null);
     const targetUsername = username ? username.replace(/^@/, '').trim() : null;
     const targetFullName =
       [first_name, last_name].filter(Boolean).join(' ') ||
@@ -631,11 +653,15 @@ router.post('/telegram', async (req, res) => {
       where: {
         OR: [
           ...(targetTelegramId ? [{ telegramId: targetTelegramId }] : []),
-          ...(targetUsername ? [{ telegramUsername: targetUsername }] : []),
+          ...(demoUnsigned && targetUsername ? [{ telegramUsername: targetUsername }] : []),
         ],
       },
       include: { wallet: true },
     });
+
+    if (user?.isBanned) {
+      return res.status(403).json({ error: 'Hisobingiz bloklangan', code: 'ACCOUNT_BANNED' });
+    }
 
     const isNewUser = !user;
 

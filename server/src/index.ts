@@ -92,7 +92,7 @@ if (ENABLE_ESCROW_CRON) {
 }
 
 if (ENABLE_TELEGRAM_POLLING) {
-  startTelegramBotPolling(io);
+  startTelegramBotPolling();
 } else {
   console.log('⏸️  Telegram bot polling disabled (set ENABLE_TELEGRAM_POLLING=true to enable)');
 }

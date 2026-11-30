@@ -112,11 +112,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
 
     const interval = setInterval(async () => {
       try {
-        let res = await api.checkTelegramSession(sessionId);
-        // Smart fallback: check latest verified session if specific session hasn't fulfilled yet
-        if (!res?.authenticated) {
-          res = await api.checkTelegramSession('latest');
-        }
+        const res = await api.checkTelegramSession(sessionId);
 
         if (!isMounted) return;
         if (res && res.authenticated && res.token && res.user) {
@@ -272,18 +268,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
       return;
     }
 
-    const sessionId = `tt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const botUrl = `https://t.me/${botUser}?start=auth_${sessionId}`;
-
-    setWaitingTelegramSession({
+    await openTelegramBot(botUser, 'auth', (sessionId, botUrl) => ({
       sessionId,
       botUrl,
       type: 'AUTH',
       mode: targetMode,
-    });
+    }));
+  };
+
+  // The session id must come from the server: it only accepts ids it issued, and
+  // each one can be completed and read back exactly once.
+  const openTelegramBot = async (
+    botUser: string,
+    kind: 'auth' | 'phone',
+    toWaitingState: (sessionId: string, botUrl: string) => NonNullable<typeof waitingTelegramSession>
+  ) => {
+    // Open the tab synchronously so the browser doesn't treat it as an unsolicited popup.
+    const webTab = Platform.OS === 'web' && typeof window !== 'undefined' ? window.open('', '_blank') : null;
+
+    let sessionId: string;
+    try {
+      ({ sessionId } = await api.createTelegramSession(kind));
+    } catch (err: any) {
+      webTab?.close();
+      Alert.alert('Xatolik', err?.message || 'Telegram sessiyasini boshlab bo\'lmadi. Qayta urinib ko\'ring.');
+      return;
+    }
+
+    const botUrl = `https://t.me/${botUser}?start=${kind}_${sessionId}`;
+    setWaitingTelegramSession(toWaitingState(sessionId, botUrl));
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(botUrl, '_blank');
+      if (webTab) webTab.location.href = botUrl;
+      else window.open(botUrl, '_blank');
     } else {
       try {
         await Linking.openURL(botUrl);
@@ -302,24 +319,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
       return;
     }
 
-    const sessionId = `phone_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const botUrl = `https://t.me/${botUser}?start=phone_${sessionId}`;
-
-    setWaitingTelegramSession({
+    await openTelegramBot(botUser, 'phone', (sessionId, botUrl) => ({
       sessionId,
       botUrl,
       type: 'PHONE',
-    });
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(botUrl, '_blank');
-    } else {
-      try {
-        await Linking.openURL(botUrl);
-      } catch (e) {
-        Alert.alert('Telegram topilmadi', 'Qurilmangizda Telegram ilovasi o\'rnatilganligini tekshiring');
-      }
-    }
+    }));
   };
 
   const handleSaveTelegramBot = () => {
@@ -634,10 +638,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ visible, onClose }) => {
           onPress={async () => {
             setIsLoading(true);
             try {
-              let res = await api.checkTelegramSession(waitingTelegramSession.sessionId);
-              if (!res?.authenticated) {
-                res = await api.checkTelegramSession('latest');
-              }
+              const res = await api.checkTelegramSession(waitingTelegramSession.sessionId);
               if (res && res.authenticated && res.token && res.user) {
                 setWaitingTelegramSession(null);
                 await loginWithToken(res.user, res.token);

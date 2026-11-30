@@ -104,6 +104,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  createTelegramSession: (type: 'auth' | 'phone') =>
+    request<{ sessionId: string }>('/auth/telegram/session', {
+      method: 'POST',
+      body: JSON.stringify({ type }),
+    }),
+
   checkTelegramSession: (sessionId: string) =>
     request<{
       authenticated: boolean;
