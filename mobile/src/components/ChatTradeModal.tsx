@@ -438,8 +438,8 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
                 </View>
               )}
 
-              {/* If Completed and user hasn't reviewed yet */}
-              {trade?.status === 'COMPLETED' && (isBuyer || isSeller) && !trade?.review && (
+              {/* If Completed and not reviewed yet: only the buyer rates the seller */}
+              {trade?.status === 'COMPLETED' && isBuyer && !trade?.review && (
                 <TouchableOpacity
                   style={[styles.actionBtn, { backgroundColor: THEME.colors.vipGold }]}
                   onPress={() => setReviewModalVisible(true)}

@@ -129,8 +129,11 @@ router.post('/review', requireAuth, async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'Reviews are only allowed after a trade is successfully completed' });
     }
 
-    if (trade.buyerId !== authorId && trade.sellerId !== authorId) {
-      return res.status(403).json({ error: 'Only participants in this trade can leave a review' });
+    // One review per trade (Review.tradeSessionId is @unique): the buyer rates the
+    // seller. Letting the seller review too would let whoever posts first lock the
+    // other side out. Two-way reviews need a schema change ([tradeSessionId, authorId]).
+    if (trade.buyerId !== authorId) {
+      return res.status(403).json({ error: 'Only the buyer of this trade can leave a review' });
     }
 
     // Check if review already exists
@@ -139,11 +142,12 @@ router.post('/review', requireAuth, async (req: AuthRequest, res) => {
     });
 
     if (existing) {
-      return res.status(400).json({ error: 'A review has already been submitted for this trade' });
+      return res.status(409).json({ error: 'A review has already been submitted for this trade' });
     }
 
     // The review target is always the other participant; never trust the client.
-    const targetUserId = trade.buyerId === authorId ? trade.sellerId : trade.buyerId;
+    const targetUserId = trade.sellerId;
+    const trimmed = typeof comment === 'string' ? comment.trim().slice(0, 1000) : '';
 
     const review = await prisma.review.create({
       data: {
@@ -151,12 +155,16 @@ router.post('/review', requireAuth, async (req: AuthRequest, res) => {
         authorId,
         targetUserId,
         rating: ratingNum,
-        comment: typeof comment === 'string' ? comment.slice(0, 1000) : '',
+        comment: trimmed || null,
       },
     });
 
     res.status(201).json(review);
-  } catch (error) {
+  } catch (error: any) {
+    // Two concurrent submits both pass the findUnique check; the unique index catches the second.
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'A review has already been submitted for this trade' });
+    }
     console.error('Review error:', error);
     res.status(500).json({ error: 'Failed to submit review' });
   }
