@@ -1,17 +1,10 @@
-import { Router, RequestHandler } from 'express';
+import { Router, RequestHandler, Request } from 'express';
 import multer from 'multer';
-import path from 'path';
-import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { requireAuth } from '../middleware/auth';
+import { storeImage, deleteImages, StoredFile } from '../services/storageService';
 
 const router = Router();
-
-// Ensure public uploads directory exists
-const UPLOADS_DIR = path.join(__dirname, '../../uploads');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
 
 // Allowed raster image types. The stored extension comes from this map, never from
 // the client's filename, so nothing like .html or .svg (stored XSS) can be served back.
@@ -23,20 +16,11 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/gif': '.gif',
 };
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (req, file, cb) => {
-    const ext = ALLOWED_MIME_EXT[file.mimetype.toLowerCase()] ?? '.jpg';
-    cb(null, `img_${Date.now()}_${uuidv4().slice(0, 8)}${ext}`);
-  },
-});
-
 class UploadRejected extends Error {}
 
+// Files are kept in memory (max 8 x 10MB) and then pushed to Supabase Storage.
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024, files: 8 }, // 10MB per file
   fileFilter: (req, file, cb) => {
     if (ALLOWED_MIME_EXT[file.mimetype.toLowerCase()]) {
@@ -65,21 +49,26 @@ function handleUpload(mw: RequestHandler): RequestHandler {
   };
 }
 
+function storeFile(req: Request, file: Express.Multer.File): Promise<StoredFile> {
+  const mime = file.mimetype.toLowerCase();
+  const ext = ALLOWED_MIME_EXT[mime] ?? '.jpg';
+  const key = `img_${Date.now()}_${uuidv4().slice(0, 8)}${ext}`;
+  const contentType = mime === 'image/jpg' ? 'image/jpeg' : mime;
+  return storeImage(file.buffer, key, contentType, `${req.protocol}://${req.get('host')}`);
+}
+
 // POST /api/upload - Single image upload (signed-in users only)
-router.post('/', requireAuth, handleUpload(upload.single('image')), (req, res) => {
+router.post('/', requireAuth, handleUpload(upload.single('image')), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No image file uploaded', code: 'NO_FILE' });
     }
 
-    const host = req.get('host');
-    const protocol = req.protocol;
-    const fileUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
-
+    const stored = await storeFile(req, req.file);
     res.json({
       success: true,
-      url: fileUrl,
-      filename: req.file.filename,
+      url: stored.url,
+      filename: stored.key,
       size: req.file.size,
     });
   } catch (error) {
@@ -89,26 +78,30 @@ router.post('/', requireAuth, handleUpload(upload.single('image')), (req, res) =
 });
 
 // POST /api/upload/multiple - Batch images upload (up to 8 photos for product listing)
-router.post('/multiple', requireAuth, handleUpload(upload.array('images', 8)), (req, res) => {
-  try {
-    const files = req.files as Express.Multer.File[];
-    if (!files || files.length === 0) {
-      return res.status(400).json({ error: 'No files uploaded', code: 'NO_FILE' });
-    }
-
-    const host = req.get('host');
-    const protocol = req.protocol;
-    const urls = files.map((f) => `${protocol}://${host}/uploads/${f.filename}`);
-
-    res.json({
-      success: true,
-      urls,
-      count: urls.length,
-    });
-  } catch (error) {
-    console.error('Batch upload error:', error);
-    res.status(500).json({ error: 'Failed to upload images' });
+router.post('/multiple', requireAuth, handleUpload(upload.array('images', 8)), async (req, res) => {
+  const files = req.files as Express.Multer.File[] | undefined;
+  if (!files || files.length === 0) {
+    return res.status(400).json({ error: 'No files uploaded', code: 'NO_FILE' });
   }
+
+  const results = await Promise.allSettled(files.map((f) => storeFile(req, f)));
+  const stored = results
+    .filter((r): r is PromiseFulfilledResult<StoredFile> => r.status === 'fulfilled')
+    .map((r) => r.value);
+
+  if (stored.length !== files.length) {
+    // All-or-nothing: don't leave orphaned images behind a failed listing upload.
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    console.error('Batch upload error:', failed?.reason);
+    await deleteImages(stored.map((s) => s.key));
+    return res.status(500).json({ error: 'Failed to upload images' });
+  }
+
+  res.json({
+    success: true,
+    urls: stored.map((s) => s.url),
+    count: stored.length,
+  });
 });
 
 export default router;
