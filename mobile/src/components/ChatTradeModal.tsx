@@ -22,6 +22,7 @@ import { ReviewModal } from './ReviewModal';
 import { PaymentModal } from './PaymentModal';
 import { formatPrice } from '../utils/formatters';
 import { WebModalFrame } from './WebModalFrame';
+import { useTranslation } from '../locales/i18n';
 
 interface ChatTradeModalProps {
   tradeId: string | null;
@@ -39,6 +40,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
   onOpenReport,
 }) => {
   const { currentUser, token, refreshCurrentUser } = useAuth();
+  const { t } = useTranslation();
   const [trade, setTrade] = useState<TradeSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -356,7 +358,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
               <View style={{ marginHorizontal: 12, marginTop: 6, backgroundColor: '#EFF6FF', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Ionicons name="time-outline" size={14} color={THEME.colors.primary} />
                 <Text style={{ fontSize: 11, color: '#1E40AF', fontWeight: '600', flex: 1 }}>
-                  Avto-to'lov muddati: {new Date(trade.autoReleaseAt).toLocaleString()}
+                  {t.tradeAutoReleaseAt.replace('{date}', new Date(trade.autoReleaseAt).toLocaleString())}
                 </Text>
               </View>
             )}

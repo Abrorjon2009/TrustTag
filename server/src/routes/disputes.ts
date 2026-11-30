@@ -200,6 +200,9 @@ const FINAL_DISPUTE_STATUS: Record<Exclude<ResolveAction, 'BAN_ACCUSED'>, string
   DISMISS: 'DISMISSED',
 };
 
+/** Minimum time the buyer gets to confirm/report again after a dispute is dismissed. */
+const DISMISS_GRACE_MS = 24 * 60 * 60 * 1000;
+
 /** Move the trade out of UNDER_INVESTIGATION, refusing if someone else already did. */
 async function moveTradeFromInvestigation(tx: Tx, tradeId: string, data: Record<string, unknown>) {
   const moved = await tx.tradeSession.updateMany({
@@ -272,7 +275,15 @@ router.post('/:id/resolve', requireAuth, async (req: AuthRequest, res) => {
           await refundToBuyerTx(tx, trade.id, ['UNDER_INVESTIGATION'], { reason });
           status = 'CANCELLED_WITHDRAWN';
         } else {
-          await moveTradeFromInvestigation(tx, trade.id, { status: 'MONEY_IN_SAFE_HOLD' });
+          // Give the buyer a fresh window after a dismissed dispute: if the original
+          // auto-release time already passed during the investigation, the cron would
+          // otherwise pay the seller within minutes.
+          const data: Record<string, unknown> = { status: 'MONEY_IN_SAFE_HOLD' };
+          if (trade.autoReleaseAt) {
+            const minRelease = new Date(Date.now() + DISMISS_GRACE_MS);
+            data.autoReleaseAt = trade.autoReleaseAt > minRelease ? trade.autoReleaseAt : minRelease;
+          }
+          await moveTradeFromInvestigation(tx, trade.id, data);
           status = 'MONEY_IN_SAFE_HOLD';
         }
       } else {

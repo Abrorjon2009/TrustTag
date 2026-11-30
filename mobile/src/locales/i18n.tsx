@@ -157,6 +157,7 @@ export const TRANSLATIONS = {
     wdSuccess: '{amount} kartangizga (**** {last4}) yuborildi!',
     wdErrorTitle: 'Chiqarishda xatolik',
     wdErrorGeneric: 'Xatolik yuz berdi',
+    tradeAutoReleaseAt: "Avto-to'lov muddati: {date}",
   },
   ru: {
     appName: 'TrustTag',
@@ -310,6 +311,7 @@ export const TRANSLATIONS = {
     wdSuccess: '{amount} отправлено на карту (**** {last4})!',
     wdErrorTitle: 'Ошибка вывода',
     wdErrorGeneric: 'Произошла ошибка',
+    tradeAutoReleaseAt: "Автовыплата продавцу: {date}",
   },
   en: {
     appName: 'TrustTag',
@@ -463,6 +465,7 @@ export const TRANSLATIONS = {
     wdSuccess: '{amount} sent to your card (**** {last4})!',
     wdErrorTitle: 'Withdrawal failed',
     wdErrorGeneric: 'Something went wrong',
+    tradeAutoReleaseAt: "Auto-release to seller: {date}",
   },
 };
 
