@@ -15,7 +15,7 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 - Root: `npm run dev:server`, `npm run web`, `npm run dev:mobile`, `npm run build:android`, `npm run build`, `npm start`
 - Type-check: `cd server && npx tsc --noEmit` and `cd mobile && npx tsc --noEmit` (ESLint not configured yet).
 - Prisma: `npx prisma generate` (postinstall runs generate + tsc). No test suite yet.
-- Git: work on branch `phase-1-security`; `main` is the PR base. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Git: do phase 3 on a new branch `phase-3-features` (from `phase-2-fixes`); `main` is the PR base and pushing it deploys to Render. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## DANGER: environment
 - `server/.env` = **live Supabase prod DB**. Never print it. Never run migrations, seed, or write-tests without asking. Don't boot the server locally (it would hit prod). Avoid schema migrations (no dev DB; the user declined one).
