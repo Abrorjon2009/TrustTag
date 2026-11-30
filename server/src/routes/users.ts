@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../db';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { CENTRAL_VAULT_ID } from '../services/escrowService';
 
 const router = Router();
 
@@ -9,7 +10,7 @@ router.get('/', async (req, res) => {
   try {
     const users = await prisma.user.findMany({
       where: {
-        id: { not: '00000000-0000-0000-0000-000000000000' },
+        id: { not: CENTRAL_VAULT_ID },
         isBanned: false,
       },
       select: {

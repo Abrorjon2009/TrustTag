@@ -19,6 +19,8 @@ export function getAuthToken(): string | null {
   return currentAuthToken;
 }
 
+export type ApiError = Error & { code?: string; status?: number };
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
   
@@ -43,7 +45,10 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   if (!response.ok) {
     const errorBody = await response.json().catch(() => ({}));
-    throw new Error(errorBody.error || `HTTP error ${response.status}`);
+    const err = new Error(errorBody.error || `HTTP error ${response.status}`) as ApiError;
+    err.code = typeof errorBody.code === 'string' ? errorBody.code : undefined;
+    err.status = response.status;
+    throw err;
   }
 
   return response.json();
@@ -172,15 +177,11 @@ export const api = {
       body: JSON.stringify({ userId }),
     }),
 
-  // Payments & Escrow Initiation (Payme, Click, Uzcard/Humo, In-App Wallet)
-  initiatePayment: (
-    tradeSessionId: string,
-    paymentMethod: 'WALLET' | 'PAYME' | 'CLICK' | 'UZCARD_HUMO',
-    confirmSandbox?: boolean
-  ) =>
+  // Payments & Escrow Initiation (In-App Wallet, Payme, Click)
+  initiatePayment: (tradeSessionId: string, paymentMethod: 'WALLET' | 'PAYME' | 'CLICK') =>
     request<any>('/payments/initiate', {
       method: 'POST',
-      body: JSON.stringify({ tradeSessionId, paymentMethod, confirmSandbox }),
+      body: JSON.stringify({ tradeSessionId, paymentMethod }),
     }),
 
   // Media & Photo Upload

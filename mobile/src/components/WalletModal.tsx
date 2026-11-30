@@ -3,7 +3,8 @@ import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, TextInput,
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { useAuth } from '../context/AuthContext';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
+import { useTranslation } from '../locales/i18n';
 import { LedgerEntry, Wallet } from '../types';
 import { formatPrice } from '../utils/formatters';
 import { PaymentModal } from './PaymentModal';
@@ -17,6 +18,7 @@ interface WalletModalProps {
 
 export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose, onRequireAuth }) => {
   const { currentUser, refreshCurrentUser } = useAuth();
+  const { t } = useTranslation();
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [transactions, setTransactions] = useState<LedgerEntry[]>([]);
   const [buyerLocked, setBuyerLocked] = useState(0);
@@ -66,23 +68,28 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose, onRe
     const amt = parseFloat(withdrawAmount.replace(/[^\d.]/g, ''));
     const cardDigits = bankCard.replace(/\D/g, '');
     if (isNaN(amt) || amt <= 0) {
-      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri summani kiriting.');
+      Alert.alert(t.errorTitle, t.wdInvalidAmount);
       return;
     }
     if (cardDigits.length !== 16) {
-      Alert.alert('Xatolik', 'Iltimos, 16 xonali Uzcard/Humo karta raqamini kiriting.');
+      Alert.alert(t.errorTitle, t.wdInvalidCard);
       return;
     }
     setIsProcessing(true);
     try {
       await api.withdrawBank(currentUser.id, amt, cardDigits);
-      Alert.alert('Muvaffaqiyatli', `${formatPrice(amt)} bank kartangizga (**** ${cardDigits.slice(-4)}) muvaffaqiyatli o'tkazildi!`);
+      Alert.alert(t.successTitle, t.wdSuccess.replace('{amount}', formatPrice(amt)).replace('{last4}', cardDigits.slice(-4)));
       setShowWithdrawDialog(false);
       setBankCard('');
       loadWallet();
       refreshCurrentUser();
-    } catch (err: any) {
-      Alert.alert('Chiqarishda xatolik', err.message || 'Xatolik yuz berdi');
+    } catch (e) {
+      const err = e as ApiError;
+      let msg = err.message || t.wdErrorGeneric;
+      if (err.code === 'BELOW_MINIMUM') msg = t.wdBelowMinimum.replace('{amount}', formatPrice(10000));
+      else if (err.code === 'INVALID_CARD') msg = t.wdInvalidCard;
+      else if (err.code === 'INSUFFICIENT_FUNDS') msg = t.payInsufficient;
+      Alert.alert(t.wdErrorTitle, msg);
     } finally {
       setIsProcessing(false);
     }
@@ -282,7 +289,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ visible, onClose, onRe
                   onPress={() => {
                     const amt = parseFloat(topupAmount.replace(/[^\d.]/g, ''));
                     if (isNaN(amt) || amt <= 0) {
-                      Alert.alert('Xatolik', 'Iltimos, to\'g\'ri summani kiriting.');
+                      Alert.alert(t.errorTitle, t.wdInvalidAmount);
                       return;
                     }
                     setShowTopupDialog(false);

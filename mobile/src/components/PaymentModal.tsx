@@ -1,11 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   Modal,
   TouchableOpacity,
-  TextInput,
   ActivityIndicator,
   Linking,
   Alert,
@@ -14,16 +13,20 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { formatPrice } from '../utils/formatters';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useTranslation } from '../locales/i18n';
 
 interface PaymentModalProps {
   visible: boolean;
   amount: number;
+  /** Set when paying for a trade (escrow deposit); omitted for wallet top-up. */
   tradeSessionId?: string;
   onClose: () => void;
   onPaymentSuccess: () => void;
 }
+
+type PaymentMethod = 'WALLET' | 'PAYME' | 'CLICK';
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
   visible,
@@ -33,121 +36,71 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   onPaymentSuccess,
 }) => {
   const { currentUser } = useAuth();
-  
-  // 'WALLET' | 'PAYME' | 'CLICK' | 'UZCARD_HUMO'
-  const [selectedMethod, setSelectedMethod] = useState<'PAYME' | 'CLICK' | 'UZCARD_HUMO' | 'WALLET'>('UZCARD_HUMO');
-  
-  // Card input states
-  const [cardNumber, setCardNumber] = useState('8600 ');
-  const [cardExpiry, setCardExpiry] = useState('');
+  const { t } = useTranslation();
+  const isTradePayment = !!tradeSessionId;
+
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>(isTradePayment ? 'WALLET' : 'PAYME');
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Format card input with spaces: 8600 1234 5678 9012
-  const handleCardNumberChange = (text: string) => {
-    const cleaned = text.replace(/\D/g, '').slice(0, 16);
-    const formatted = cleaned.match(/.{1,4}/g)?.join(' ') || cleaned;
-    setCardNumber(formatted);
-  };
+  // Reset the default method each time the modal opens.
+  useEffect(() => {
+    if (visible) setSelectedMethod(isTradePayment ? 'WALLET' : 'PAYME');
+  }, [visible, isTradePayment]);
 
-  // Format expiry: MM/YY
-  const handleExpiryChange = (text: string) => {
-    const cleaned = text.replace(/\D/g, '').slice(0, 4);
-    if (cleaned.length >= 3) {
-      setCardExpiry(`${cleaned.slice(0, 2)}/${cleaned.slice(2, 4)}`);
-    } else {
-      setCardExpiry(cleaned);
+  const errorMessage = (err: ApiError): string => {
+    switch (err.code) {
+      case 'PROVIDER_NOT_CONFIGURED':
+        return t.payProviderUnavailable;
+      case 'TOPUP_DISABLED':
+        return t.payTopupDisabled;
+      case 'TOPUP_LIMIT':
+        return t.payTopupLimit;
+      case 'INSUFFICIENT_FUNDS':
+        return t.payInsufficient;
+      default:
+        return err.message || t.payErrorGeneric;
     }
   };
 
-const handleExecutePayment = async () => {
-    if (!currentUser) return;
+  const handleExecutePayment = async () => {
+    if (!currentUser || isProcessing) return;
     setIsProcessing(true);
-
     try {
-      if (selectedMethod === 'PAYME') {
-        if (tradeSessionId) {
-          const res = await api.initiatePayment(tradeSessionId, 'PAYME', true);
-          if (res.requiresRedirect && res.paymentUrl) {
-            Linking.openURL(res.paymentUrl).catch(() => {
-              Alert.alert('Payme Rejimi', 'Haqiqiy Payme to\'lov sahifasi ochilmoqda.');
-            });
-            Alert.alert('Payme To\'lovi', 'Payme to\'lov sahifasi ochildi. To\'lovni tasdiqlaganingizdan so\'ng hisob yangilanadi.');
-            onClose();
-            return;
-          }
-        } else {
-          await api.topupWallet(currentUser.id, amount, 'PAYME');
-        }
-        Alert.alert('Muvaffaqiyatli', `${formatPrice(amount)} Payme orqali Xavfsiz Hisobga kiritildi!`);
-        onPaymentSuccess();
-        onClose();
-        return;
-      }
-
-      if (selectedMethod === 'CLICK') {
-        if (tradeSessionId) {
-          const res = await api.initiatePayment(tradeSessionId, 'CLICK', true);
-          if (res.requiresRedirect && res.paymentUrl) {
-            Linking.openURL(res.paymentUrl).catch(() => {
-              Alert.alert('Click Rejimi', 'Haqiqiy Click to\'lov sahifasi ochilmoqda.');
-            });
-            Alert.alert('Click To\'lovi', 'Click.uz to\'lov sahifasi ochildi. To\'lovni tasdiqlaganingizdan so\'ng hisob yangilanadi.');
-            onClose();
-            return;
-          }
-        } else {
-          await api.topupWallet(currentUser.id, amount, 'CLICK');
-        }
-        Alert.alert('Muvaffaqiyatli', `${formatPrice(amount)} Click.uz orqali Xavfsiz Hisobga kiritildi!`);
-        onPaymentSuccess();
-        onClose();
-        return;
-      }
-
-      if (selectedMethod === 'UZCARD_HUMO') {
-        const rawDigits = cardNumber.replace(/\D/g, '');
-        if (rawDigits.length !== 16) {
-          Alert.alert('Xatolik', 'Iltimos, 16 xonali karta raqamini to\'liq kiriting');
-          setIsProcessing(false);
+      if (isTradePayment) {
+        const res = await api.initiatePayment(tradeSessionId!, selectedMethod);
+        if (res?.paymentUrl) {
+          // External checkout (Payme/Click): status updates arrive via webhook + socket.
+          await Linking.openURL(res.paymentUrl);
+          Alert.alert(t.payRedirectTitle, t.payRedirectBody);
+          onClose();
           return;
         }
-        const [mm, yy] = cardExpiry.split('/');
-        const month = parseInt(mm || '', 10);
-        if (!mm || !yy || yy.length !== 2 || isNaN(month) || month < 1 || month > 12) {
-          Alert.alert('Xatolik', 'Iltimos, karta amal qilish muddatini (OO/YY) to\'g\'ri kiriting');
-          setIsProcessing(false);
+        Alert.alert(t.successTitle, t.payDepositSuccess.replace('{amount}', formatPrice(amount)));
+      } else {
+        const res = await api.topupWallet(currentUser.id, amount, selectedMethod);
+        if (res?.paymentUrl) {
+          await Linking.openURL(res.paymentUrl);
+          onClose();
           return;
         }
-
-        // Process Escrow deposit
-        if (tradeSessionId) {
-          await api.initiatePayment(tradeSessionId, 'UZCARD_HUMO');
-        } else {
-          await api.topupWallet(currentUser.id, amount, 'UZCARD_HUMO');
-        }
-
-        const cardBrand = rawDigits.startsWith('8600') ? 'Uzcard' : rawDigits.startsWith('9860') ? 'Humo' : 'Karta';
-        Alert.alert('To\'lov Qabul Qilindi', `${cardBrand} (${rawDigits.slice(-4)}) orqali ${formatPrice(amount)} Markaziy Bank Xavfsiz Hisobiga o'tkazildi!`);
-        onPaymentSuccess();
-        onClose();
-        return;
+        Alert.alert(t.successTitle, t.payTopupSuccess.replace('{amount}', formatPrice(amount)));
       }
-
-      if (selectedMethod === 'WALLET') {
-        if (tradeSessionId) {
-          await api.initiatePayment(tradeSessionId, 'WALLET');
-          Alert.alert('Muvaffaqiyatli', `${formatPrice(amount)} hamyon hisobingizdan Markaziy Bank Xavfsiz Hisobiga o'tkazildi!`);
-        }
-        onPaymentSuccess();
-        onClose();
-        return;
-      }
-    } catch (err: any) {
-      Alert.alert('To\'lovda Xatolik', err.message || 'To\'lovni amalga oshirib bo\'lmadi');
+      onPaymentSuccess();
+      onClose();
+    } catch (err) {
+      Alert.alert(t.payErrorTitle, errorMessage(err as ApiError));
     } finally {
       setIsProcessing(false);
     }
   };
+
+  const methods: { id: PaymentMethod; icon: keyof typeof Ionicons.glyphMap; iconColor: string; bg: string; title: string; desc: string }[] = [
+    ...(isTradePayment
+      ? [{ id: 'WALLET' as const, icon: 'wallet' as const, iconColor: THEME.colors.primary, bg: '#FFF2EB', title: t.payMethodWallet, desc: t.payMethodWalletDesc }]
+      : []),
+    { id: 'PAYME', icon: 'flash', iconColor: '#0284C7', bg: '#E0F2FE', title: 'Payme', desc: t.payMethodPaymeDesc },
+    { id: 'CLICK', icon: 'checkmark-done', iconColor: '#16A34A', bg: '#DCFCE7', title: 'Click', desc: t.payMethodClickDesc },
+  ];
 
   return (
     <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
@@ -156,8 +109,8 @@ const handleExecutePayment = async () => {
           {/* Header */}
           <View style={styles.header}>
             <View>
-              <Text style={styles.title}>To'lov Usulini Tanlang</Text>
-              <Text style={styles.subtitle}>Markaziy Bank Xavfsiz Hisobiga o'tkazish</Text>
+              <Text style={styles.title}>{isTradePayment ? t.payTitle : t.payTopupTitle}</Text>
+              <Text style={styles.subtitle}>{t.paySubtitle}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close" size={24} color="#6B7280" />
@@ -166,142 +119,42 @@ const handleExecutePayment = async () => {
 
           {/* Amount Badge */}
           <View style={styles.amountBox}>
-            <Text style={styles.amountLabel}>To'lov Summasi:</Text>
+            <Text style={styles.amountLabel}>{t.payAmountLabel}</Text>
             <Text style={styles.amountVal}>{formatPrice(amount)}</Text>
-            <View style={styles.shieldRow}>
-              <Ionicons name="shield-checkmark" size={14} color="#16A34A" />
-              <Text style={styles.shieldText}>Mablag' mahsulot olinmaguncha sotuvchiga berilmaydi</Text>
-            </View>
+            {isTradePayment && (
+              <View style={styles.shieldRow}>
+                <Ionicons name="shield-checkmark" size={14} color="#16A34A" />
+                <Text style={styles.shieldText}>{t.payShieldNote}</Text>
+              </View>
+            )}
           </View>
 
           <ScrollView style={styles.methodList} showsVerticalScrollIndicator={false}>
-            {/* Option 1: Uzcard / Humo Plastic Card */}
-            <TouchableOpacity
-              style={[styles.methodCard, selectedMethod === 'UZCARD_HUMO' && styles.methodCardActive]}
-              onPress={() => setSelectedMethod('UZCARD_HUMO')}
-            >
-              <View style={styles.methodLeft}>
-                <View style={[styles.methodIconBox, { backgroundColor: '#EEF2FF' }]}>
-                  <Ionicons name="card" size={22} color="#4F46E5" />
-                </View>
-                <View>
-                  <Text style={styles.methodTitle}>Uzcard / Humo Plastik Karta</Text>
-                  <Text style={styles.methodDesc}>To'g'ridan-to'g'ri bank kartangizdan to'lash</Text>
-                </View>
-              </View>
-              <Ionicons
-                name={selectedMethod === 'UZCARD_HUMO' ? 'radio-button-on' : 'radio-button-off'}
-                size={20}
-                color={selectedMethod === 'UZCARD_HUMO' ? THEME.colors.primary : '#9CA3AF'}
-              />
-            </TouchableOpacity>
-
-            {/* If Uzcard/Humo selected, show card inputs */}
-            {selectedMethod === 'UZCARD_HUMO' && (
-              <View style={styles.cardInputWrapper}>
-                <Text style={styles.inputLabel}>Karta Raqami (16 xonali)</Text>
-                <View style={styles.inputContainer}>
-                  <Ionicons name="card-outline" size={18} color="#6B7280" style={{ marginRight: 8 }} />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="8600 0000 0000 0000"
-                    placeholderTextColor="#9CA3AF"
-                    keyboardType="number-pad"
-                    value={cardNumber}
-                    onChangeText={handleCardNumberChange}
-                    maxLength={19}
-                  />
-                </View>
-
-                <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.inputLabel}>Amal Qilish Muddati</Text>
-                    <TextInput
-                      style={[styles.inputContainer, styles.input, { textAlign: 'center' }]}
-                      placeholder="05/28"
-                      placeholderTextColor="#9CA3AF"
-                      keyboardType="number-pad"
-                      value={cardExpiry}
-                      onChangeText={handleExpiryChange}
-                      maxLength={5}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.inputLabel}>Tizim</Text>
-                    <View style={[styles.inputContainer, { justifyContent: 'center' }]}>
-                      <Text style={{ fontWeight: '700', color: '#4F46E5' }}>
-                        {cardNumber.startsWith('8600') ? '💳 UZCARD' : cardNumber.startsWith('9860') ? '💳 HUMO' : '💳 KARTA'}
-                      </Text>
+            {methods.map((m) => {
+              const active = selectedMethod === m.id;
+              return (
+                <TouchableOpacity
+                  key={m.id}
+                  style={[styles.methodCard, active && styles.methodCardActive]}
+                  onPress={() => setSelectedMethod(m.id)}
+                >
+                  <View style={styles.methodLeft}>
+                    <View style={[styles.methodIconBox, { backgroundColor: m.bg }]}>
+                      <Ionicons name={m.icon} size={22} color={m.iconColor} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.methodTitle}>{m.title}</Text>
+                      <Text style={styles.methodDesc}>{m.desc}</Text>
                     </View>
                   </View>
-                </View>
-              </View>
-            )}
-
-            {/* Option 2: Payme */}
-            <TouchableOpacity
-              style={[styles.methodCard, selectedMethod === 'PAYME' && styles.methodCardActive]}
-              onPress={() => setSelectedMethod('PAYME')}
-            >
-              <View style={styles.methodLeft}>
-                <View style={[styles.methodIconBox, { backgroundColor: '#E0F2FE' }]}>
-                  <Ionicons name="flash" size={22} color="#0284C7" />
-                </View>
-                <View>
-                  <Text style={styles.methodTitle}>Payme (Paycom)</Text>
-                  <Text style={styles.methodDesc}>Payme ilovasi yoki chek orqali to'lov</Text>
-                </View>
-              </View>
-              <Ionicons
-                name={selectedMethod === 'PAYME' ? 'radio-button-on' : 'radio-button-off'}
-                size={20}
-                color={selectedMethod === 'PAYME' ? THEME.colors.primary : '#9CA3AF'}
-              />
-            </TouchableOpacity>
-
-            {/* Option 3: Click.uz */}
-            <TouchableOpacity
-              style={[styles.methodCard, selectedMethod === 'CLICK' && styles.methodCardActive]}
-              onPress={() => setSelectedMethod('CLICK')}
-            >
-              <View style={styles.methodLeft}>
-                <View style={[styles.methodIconBox, { backgroundColor: '#DCFCE7' }]}>
-                  <Ionicons name="checkmark-done" size={22} color="#16A34A" />
-                </View>
-                <View>
-                  <Text style={styles.methodTitle}>Click.uz</Text>
-                  <Text style={styles.methodDesc}>Click Up ilovasi yoki USSD orqali to'lov</Text>
-                </View>
-              </View>
-              <Ionicons
-                name={selectedMethod === 'CLICK' ? 'radio-button-on' : 'radio-button-off'}
-                size={20}
-                color={selectedMethod === 'CLICK' ? THEME.colors.primary : '#9CA3AF'}
-              />
-            </TouchableOpacity>
-
-            {/* Option 4: In-App Wallet Balance */}
-            {tradeSessionId && (
-              <TouchableOpacity
-                style={[styles.methodCard, selectedMethod === 'WALLET' && styles.methodCardActive]}
-                onPress={() => setSelectedMethod('WALLET')}
-              >
-                <View style={styles.methodLeft}>
-                  <View style={[styles.methodIconBox, { backgroundColor: '#FFF2EB' }]}>
-                    <Ionicons name="wallet" size={22} color={THEME.colors.primary} />
-                  </View>
-                  <View>
-                    <Text style={styles.methodTitle}>TrustTag Hamyon Balansi</Text>
-                    <Text style={styles.methodDesc}>Hamyoningizdagi mavjud mablag'dan to'lash</Text>
-                  </View>
-                </View>
-                <Ionicons
-                  name={selectedMethod === 'WALLET' ? 'radio-button-on' : 'radio-button-off'}
-                  size={20}
-                  color={selectedMethod === 'WALLET' ? THEME.colors.primary : '#9CA3AF'}
-                />
-              </TouchableOpacity>
-            )}
+                  <Ionicons
+                    name={active ? 'radio-button-on' : 'radio-button-off'}
+                    size={20}
+                    color={active ? THEME.colors.primary : '#9CA3AF'}
+                  />
+                </TouchableOpacity>
+              );
+            })}
           </ScrollView>
 
           {/* Action Button */}
@@ -314,7 +167,7 @@ const handleExecutePayment = async () => {
               <ActivityIndicator color="#FFFFFF" />
             ) : (
               <Text style={styles.payBtnText}>
-                {formatPrice(amount)} Xavfsiz Hisobga O'tkazish
+                {(isTradePayment ? t.payBtnDeposit : t.payBtnTopup).replace('{amount}', formatPrice(amount))}
               </Text>
             )}
           </TouchableOpacity>
@@ -429,34 +282,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#64748B',
     marginTop: 2,
-  },
-  cardInputWrapper: {
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
-  },
-  inputLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
-    marginBottom: 6,
-  },
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 44,
-  },
-  input: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
   },
   payBtn: {
     backgroundColor: THEME.colors.primary,

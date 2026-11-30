@@ -1,43 +1,93 @@
 import { Router } from 'express';
 import { prisma } from '../db';
-import { io } from '../index';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import {
+  Tx,
+  TX_OPTIONS,
+  EscrowError,
+  sendEscrowError,
+  ensureWallet,
+  releaseToSellerTx,
+  refundToBuyerTx,
+  announceTradeEvent,
+} from '../services/escrowService';
 
 const router = Router();
-const CENTRAL_VAULT_ID = '00000000-0000-0000-0000-000000000000';
+
+const ACTIVE_DISPUTE_STATUSES = ['OPEN_PENDING', 'INVESTIGATING'];
+const RESOLVE_ACTIONS = ['PAY_SELLER', 'REFUND_BUYER', 'BAN_ACCUSED', 'DISMISS'] as const;
+type ResolveAction = (typeof RESOLVE_ACTIONS)[number];
+
+const MAX_EVIDENCE = 10;
+
+function isNonEmptyString(v: unknown, maxLen: number): v is string {
+  return typeof v === 'string' && v.trim().length > 0 && v.length <= maxLen;
+}
 
 // POST /api/disputes - File a report
 router.post('/', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const {
-      tradeSessionId,
-      reasonCode,
-      description,
-      evidenceUrls, // array of string URLs
-    } = req.body;
+    const { tradeSessionId, reasonCode, description, evidenceUrls } = req.body ?? {};
     const reporterId = req.userId!;
 
-    if (!tradeSessionId || !reasonCode || !description) {
-      return res.status(400).json({ error: 'Missing required dispute fields' });
+    if (
+      !isNonEmptyString(tradeSessionId, 64) ||
+      !isNonEmptyString(reasonCode, 64) ||
+      !isNonEmptyString(description, 2000)
+    ) {
+      return res.status(400).json({ error: 'Missing or invalid dispute fields', code: 'INVALID_INPUT' });
     }
+    if (
+      evidenceUrls !== undefined &&
+      (!Array.isArray(evidenceUrls) ||
+        evidenceUrls.length > MAX_EVIDENCE ||
+        !evidenceUrls.every((u) => isNonEmptyString(u, 2048)))
+    ) {
+      return res.status(400).json({
+        error: `evidenceUrls must be an array of at most ${MAX_EVIDENCE} URLs`,
+        code: 'INVALID_INPUT',
+      });
+    }
+    const evidence: string[] = evidenceUrls ?? [];
 
-    const trade = await prisma.tradeSession.findUnique({
-      where: { id: tradeSessionId },
-      include: { buyer: true, seller: true },
-    });
-
-    if (!trade) return res.status(404).json({ error: 'Trade session not found' });
+    const trade = await prisma.tradeSession.findUnique({ where: { id: tradeSessionId } });
+    if (!trade) return res.status(404).json({ error: 'Trade session not found', code: 'TRADE_NOT_FOUND' });
     if (trade.buyerId !== reporterId && trade.sellerId !== reporterId) {
-      return res.status(403).json({ error: 'Only trade participants can file a report' });
+      return res.status(403).json({ error: 'Only trade participants can file a report', code: 'FORBIDDEN' });
     }
-
     const accusedId = trade.buyerId === reporterId ? trade.sellerId : trade.buyerId;
 
-    let dispute: any;
+    const activeDispute = await prisma.dispute.findFirst({
+      where: { tradeSessionId, status: { in: ACTIVE_DISPUTE_STATUSES } },
+      select: { id: true },
+    });
+    if (activeDispute) {
+      return res.status(409).json({ error: 'This trade already has an open report', code: 'DISPUTE_EXISTS' });
+    }
 
-    await prisma.$transaction(async (tx) => {
-      // 1. Create dispute record
-      dispute = await tx.dispute.create({
+    // Post-withdrawal path: the seller reports a buyer who pulled the money back.
+    let withdrawnPath = false;
+    if (trade.status === 'CANCELLED_WITHDRAWN') {
+      const priorDispute = await prisma.dispute.findFirst({ where: { tradeSessionId }, select: { id: true } });
+      if (reporterId !== trade.sellerId || !trade.depositedAt || priorDispute) {
+        return res.status(409).json({ error: 'This trade can no longer be reported', code: 'INVALID_STATE' });
+      }
+      withdrawnPath = true;
+    } else if (trade.status !== 'NEGOTIATING' && trade.status !== 'MONEY_IN_SAFE_HOLD') {
+      return res.status(409).json({ error: 'This trade can no longer be reported', code: 'INVALID_STATE' });
+    }
+
+    const dispute = await prisma.$transaction(async (tx) => {
+      // Status guard inside the transaction: a concurrent release/refund/report makes this match 0 rows.
+      const moved = await tx.tradeSession.updateMany({
+        where: { id: tradeSessionId, status: trade.status },
+        data: { status: 'UNDER_INVESTIGATION', disputedAt: new Date() },
+      });
+      if (moved.count !== 1) {
+        throw new EscrowError('INVALID_STATE', 409, 'Trade status changed. Refresh and try again.');
+      }
+
+      const created = await tx.dispute.create({
         data: {
           tradeSessionId,
           reporterId,
@@ -46,70 +96,70 @@ router.post('/', requireAuth, async (req: AuthRequest, res) => {
           description,
           status: 'OPEN_PENDING',
           evidence: {
-            create: Array.isArray(evidenceUrls)
-              ? evidenceUrls.map((url: string) => ({
-                  uploaderId: reporterId,
-                  fileUrl: url,
-                  fileType: 'IMAGE',
-                }))
-              : [],
+            create: evidence.map((url) => ({ uploaderId: reporterId, fileUrl: url, fileType: 'IMAGE' })),
           },
         },
         include: { evidence: true },
       });
 
-      // 2. Put Trade under investigation
-      await tx.tradeSession.update({
-        where: { id: tradeSessionId },
-        data: {
-          status: 'UNDER_INVESTIGATION',
-          disputedAt: new Date(),
-        },
-      });
-
-      // 3. Increment unresolved reports count on accused user
       await tx.user.update({
         where: { id: accusedId },
         data: { unresolvedReportsCount: { increment: 1 } },
       });
 
-      // 4. Freeze safety logic:
-      // If customer withdrew money and seller filed report, freeze that amount in accused's wallet
-      if (trade.status === 'CANCELLED_WITHDRAWN' && reporterId === trade.sellerId) {
-        const buyerWallet = await tx.wallet.findUnique({ where: { userId: trade.buyerId } });
-        if (buyerWallet && buyerWallet.availableBalance > 0) {
-          const freezeAmt = Math.min(buyerWallet.availableBalance, trade.agreedPrice);
-          await tx.wallet.update({
-            where: { id: buyerWallet.id },
+      if (withdrawnPath) {
+        // Freeze what the buyer still has (up to the trade price) until an admin decides.
+        const buyerWallet = await ensureWallet(tx, trade.buyerId);
+        const freezeAmt = Math.min(buyerWallet.availableBalance, trade.agreedPrice);
+        if (freezeAmt > 0) {
+          const frozen = await tx.wallet.updateMany({
+            where: { id: buyerWallet.id, availableBalance: { gte: freezeAmt } },
             data: {
               availableBalance: { decrement: freezeAmt },
               frozenBalance: { increment: freezeAmt },
+              version: { increment: 1 },
+            },
+          });
+          if (frozen.count !== 1) {
+            throw new EscrowError('CONCURRENT_UPDATE', 409, 'Wallet changed during the report. Please try again.');
+          }
+          await tx.ledgerEntry.create({
+            data: {
+              tradeSessionId,
+              sourceWalletId: buyerWallet.id,
+              destWalletId: buyerWallet.id,
+              amount: freezeAmt,
+              currency: trade.currency,
+              txType: 'DISPUTE_FREEZE',
+              idempotencyKey: `dispute_freeze_${created.id}`,
+              notes: `Frozen pending dispute ${created.id} (post-withdrawal report by seller)`,
             },
           });
         }
       }
 
-      // 5. Inject verified System Notice in chat
-      await tx.chatMessage.create({
-        data: {
-          tradeSessionId,
-          senderId: reporterId,
-          messageText: `🚨 OFFICIAL SYSTEM NOTICE: A Report has been filed for "${reasonCode}". All funds are frozen and the trade is locked under Admin investigation. Chat history and account modifications are permanently preserved.`,
-          isSystemEvent: true,
-          systemEventType: 'REPORT_FILED',
-        },
-      });
-    });
+      return created;
+    }, TX_OPTIONS);
 
-    if (io) {
-      io.to(`trade_${tradeSessionId}`).emit('trade_status_updated', {
-        tradeId: tradeSessionId,
-        newStatus: 'UNDER_INVESTIGATION',
-      });
-    }
+    await announceTradeEvent({
+      tradeId: tradeSessionId,
+      actorId: reporterId,
+      newStatus: 'UNDER_INVESTIGATION',
+      chat: {
+        text: `🚨 OFFICIAL SYSTEM NOTICE: A Report has been filed for "${reasonCode}". All funds are frozen and the trade is locked under Admin investigation. Chat history and account modifications are permanently preserved.`,
+        eventType: 'REPORT_FILED',
+      },
+      notify: {
+        userIds: [accusedId],
+        title: '🚨 A report was filed against you',
+        message: `A report ("${reasonCode}") was filed on one of your trades. The trade is locked until an admin reviews it.`,
+        type: 'REPORT_FILED',
+      },
+    });
 
     res.status(201).json(dispute);
   } catch (error) {
+    if (sendEscrowError(res, error)) return;
     console.error('Report error:', error);
     res.status(500).json({ error: 'Failed to file dispute report' });
   }
@@ -144,245 +194,191 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+const FINAL_DISPUTE_STATUS: Record<Exclude<ResolveAction, 'BAN_ACCUSED'>, string> = {
+  PAY_SELLER: 'RESOLVED_SELLER_PAID',
+  REFUND_BUYER: 'RESOLVED_BUYER_REFUNDED',
+  DISMISS: 'DISMISSED',
+};
+
+/** Move the trade out of UNDER_INVESTIGATION, refusing if someone else already did. */
+async function moveTradeFromInvestigation(tx: Tx, tradeId: string, data: Record<string, unknown>) {
+  const moved = await tx.tradeSession.updateMany({
+    where: { id: tradeId, status: 'UNDER_INVESTIGATION' },
+    data,
+  });
+  if (moved.count !== 1) {
+    throw new EscrowError('INVALID_STATE', 409, 'Trade is no longer under investigation. Refresh and try again.');
+  }
+}
+
 // POST /api/disputes/:id/resolve - Admin dispute adjudication
 router.post('/:id/resolve', requireAuth, async (req: AuthRequest, res) => {
   try {
     if (!req.user?.isAdmin) {
       return res.status(403).json({ error: 'Admin access required' });
     }
-    const { action, adminNotes, resolvedBy } = req.body;
-    // action: 'PAY_SELLER' | 'REFUND_BUYER' | 'BAN_ACCUSED' | 'DISMISS'
+    const { action, adminNotes } = req.body ?? {};
+    if (!RESOLVE_ACTIONS.includes(action)) {
+      return res.status(400).json({ error: 'Unsupported resolution action', code: 'INVALID_ACTION' });
+    }
+    if (adminNotes !== undefined && adminNotes !== null && !(typeof adminNotes === 'string' && adminNotes.length <= 2000)) {
+      return res.status(400).json({ error: 'adminNotes must be a string', code: 'INVALID_INPUT' });
+    }
+    const notes: string | undefined = adminNotes || undefined;
+    const resolvedBy = req.user.fullName || 'Platform Admin';
+    const act = action as ResolveAction;
 
     const dispute = await prisma.dispute.findUnique({
       where: { id: req.params.id },
-      include: {
-        tradeSession: { include: { product: true } },
-        accused: { select: { id: true, unresolvedReportsCount: true } },
+      include: { tradeSession: true },
+    });
+    if (!dispute) return res.status(404).json({ error: 'Dispute not found', code: 'DISPUTE_NOT_FOUND' });
+    const trade = dispute.tradeSession;
+
+    const newTradeStatus = await prisma.$transaction(async (tx): Promise<string> => {
+      // Dispute guard: only an open dispute can be acted on (blocks double resolution).
+      const claimed = await tx.dispute.updateMany({
+        where: { id: dispute.id, status: { in: ACTIVE_DISPUTE_STATUSES } },
+        data:
+          act === 'BAN_ACCUSED'
+            ? { status: 'INVESTIGATING', adminNotes: `${notes ?? ''} [Accused account banned]`.trim() }
+            : { status: FINAL_DISPUTE_STATUS[act], adminNotes: notes, resolvedBy, resolvedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new EscrowError('DISPUTE_CLOSED', 409, 'This dispute has already been resolved');
+      }
+
+      if (act === 'BAN_ACCUSED') {
+        await tx.user.update({ where: { id: dispute.accusedId }, data: { isBanned: true } });
+        return 'UNDER_INVESTIGATION';
+      }
+
+      const reason = `Admin adjudication (${act}) of dispute ${dispute.id}${notes ? `: ${notes}` : ''}`;
+      let status: string;
+
+      if (!trade.depositedAt) {
+        // No money ever entered escrow.
+        if (act !== 'DISMISS') {
+          throw new EscrowError('NO_FUNDS', 400, 'No funds were deposited for this trade');
+        }
+        await moveTradeFromInvestigation(tx, trade.id, { status: 'NEGOTIATING' });
+        status = 'NEGOTIATING';
+      } else if (!trade.withdrawnAt) {
+        // Funds are still in the vault's safe-hold.
+        if (act === 'PAY_SELLER') {
+          await releaseToSellerTx(tx, trade.id, ['UNDER_INVESTIGATION'], { reason });
+          status = 'COMPLETED';
+        } else if (act === 'REFUND_BUYER') {
+          await refundToBuyerTx(tx, trade.id, ['UNDER_INVESTIGATION'], { reason });
+          status = 'CANCELLED_WITHDRAWN';
+        } else {
+          await moveTradeFromInvestigation(tx, trade.id, { status: 'MONEY_IN_SAFE_HOLD' });
+          status = 'MONEY_IN_SAFE_HOLD';
+        }
+      } else {
+        // Post-withdrawal report: money sits in the buyer's frozenBalance.
+        const freeze = await tx.ledgerEntry.findUnique({
+          where: { idempotencyKey: `dispute_freeze_${dispute.id}` },
+        });
+        const frozenAmt = freeze?.amount ?? 0;
+        const buyerWallet = await ensureWallet(tx, trade.buyerId);
+
+        if (frozenAmt > 0) {
+          const debited = await tx.wallet.updateMany({
+            where: { id: buyerWallet.id, frozenBalance: { gte: frozenAmt } },
+            data:
+              act === 'PAY_SELLER'
+                ? { frozenBalance: { decrement: frozenAmt }, version: { increment: 1 } }
+                : {
+                    frozenBalance: { decrement: frozenAmt },
+                    availableBalance: { increment: frozenAmt },
+                    version: { increment: 1 },
+                  },
+          });
+          if (debited.count !== 1) {
+            throw new EscrowError('FROZEN_MISMATCH', 500, 'Frozen balance mismatch; operation aborted');
+          }
+        }
+
+        if (act === 'PAY_SELLER') {
+          await moveTradeFromInvestigation(tx, trade.id, { status: 'COMPLETED', completedAt: new Date() });
+          if (frozenAmt > 0) {
+            const sellerWallet = await ensureWallet(tx, trade.sellerId);
+            await tx.wallet.update({
+              where: { id: sellerWallet.id },
+              data: { availableBalance: { increment: frozenAmt }, version: { increment: 1 } },
+            });
+            await tx.ledgerEntry.create({
+              data: {
+                tradeSessionId: trade.id,
+                sourceWalletId: buyerWallet.id,
+                destWalletId: sellerWallet.id,
+                amount: frozenAmt,
+                currency: trade.currency,
+                txType: 'DISPUTE_PAYOUT',
+                idempotencyKey: `dispute_payout_${dispute.id}`,
+                notes: reason,
+              },
+            });
+          }
+          // The product went back on sale at withdrawal; only mark it sold if nobody else has it.
+          await tx.product.updateMany({
+            where: { id: trade.productId, status: 'AVAILABLE' },
+            data: { status: 'SOLD' },
+          });
+          await tx.user.update({ where: { id: trade.sellerId }, data: { successfulSalesCount: { increment: 1 } } });
+          await tx.user.update({ where: { id: trade.buyerId }, data: { successfulBuysCount: { increment: 1 } } });
+          status = 'COMPLETED';
+        } else {
+          await moveTradeFromInvestigation(tx, trade.id, { status: 'CANCELLED_WITHDRAWN' });
+          if (frozenAmt > 0) {
+            await tx.ledgerEntry.create({
+              data: {
+                tradeSessionId: trade.id,
+                sourceWalletId: buyerWallet.id,
+                destWalletId: buyerWallet.id,
+                amount: frozenAmt,
+                currency: trade.currency,
+                txType: 'DISPUTE_UNFREEZE',
+                idempotencyKey: `dispute_unfreeze_${dispute.id}`,
+                notes: reason,
+              },
+            });
+          }
+          status = 'CANCELLED_WITHDRAWN';
+        }
+      }
+
+      await tx.user.updateMany({
+        where: { id: dispute.accusedId, unresolvedReportsCount: { gt: 0 } },
+        data: { unresolvedReportsCount: { decrement: 1 } },
+      });
+
+      return status;
+    }, TX_OPTIONS);
+
+    await announceTradeEvent({
+      tradeId: trade.id,
+      actorId: req.userId!,
+      newStatus: newTradeStatus,
+      chat: {
+        text: `⚖️ ADMIN QARORI (${act.replace(/_/g, ' ')}): ${notes || 'Tekshiruv yakunlandi.'}`,
+        eventType: 'REPORT_FILED',
+      },
+      notify: {
+        userIds: [trade.buyerId, trade.sellerId],
+        title: '⚖️ Admin decision on your trade',
+        message: `An admin acted on the report for your trade: ${act.replace(/_/g, ' ')}.`,
+        type: 'REPORT_FILED',
       },
     });
 
-    if (!dispute) return res.status(404).json({ error: 'Dispute not found' });
-    const trade = dispute.tradeSession;
-    const price = trade.agreedPrice;
-    const resolverName = resolvedBy || req.user?.fullName || 'Platform Admin';
-
-    await prisma.$transaction(async (tx) => {
-      if (action === 'PAY_SELLER') {
-        const vaultWallet = await tx.wallet.findUnique({ where: { userId: CENTRAL_VAULT_ID } });
-        if (vaultWallet && vaultWallet.safeHoldBalance >= price) {
-          await tx.wallet.update({
-            where: { id: vaultWallet.id },
-            data: { safeHoldBalance: { decrement: price } },
-          });
-        }
-
-        // Also unfreeze buyer's frozenBalance if any was frozen during post-withdrawal dispute
-        const buyerWallet = await tx.wallet.findUnique({ where: { userId: trade.buyerId } });
-        if (buyerWallet && buyerWallet.frozenBalance > 0) {
-          const unfreezeAmt = Math.min(buyerWallet.frozenBalance, price);
-          await tx.wallet.update({
-            where: { id: buyerWallet.id },
-            data: { frozenBalance: { decrement: unfreezeAmt } },
-          });
-        }
-
-        let sellerWallet = await tx.wallet.findUnique({ where: { userId: trade.sellerId } });
-        if (!sellerWallet) {
-          sellerWallet = await tx.wallet.create({
-            data: { userId: trade.sellerId, availableBalance: price },
-          });
-        } else {
-          sellerWallet = await tx.wallet.update({
-            where: { id: sellerWallet.id },
-            data: { availableBalance: { increment: price } },
-          });
-        }
-
-        await tx.tradeSession.update({
-          where: { id: trade.id },
-          data: { status: 'COMPLETED', completedAt: new Date() },
-        });
-
-        await tx.product.update({
-          where: { id: trade.productId },
-          data: { status: 'SOLD' },
-        });
-
-        await tx.user.update({
-          where: { id: trade.sellerId },
-          data: { successfulSalesCount: { increment: 1 } },
-        });
-        await tx.user.update({
-          where: { id: trade.buyerId },
-          data: { successfulBuysCount: { increment: 1 } },
-        });
-
-        await tx.ledgerEntry.create({
-          data: {
-            tradeSessionId: trade.id,
-            sourceWalletId: vaultWallet?.id,
-            destWalletId: sellerWallet.id,
-            amount: price,
-            txType: 'ESCROW_RELEASE_PAYOUT',
-            idempotencyKey: `DISPUTE_PAYOUT_${trade.id}_${Date.now()}`,
-            notes: `Admin adjudication: payout approved for seller (${adminNotes || ''})`,
-          },
-        });
-
-        await tx.dispute.update({
-          where: { id: dispute.id },
-          data: {
-            status: 'RESOLVED_SELLER_PAID',
-            adminNotes,
-            resolvedBy: resolverName,
-            resolvedAt: new Date(),
-          },
-        });
-      } else if (action === 'REFUND_BUYER') {
-        const vaultWallet = await tx.wallet.findUnique({ where: { userId: CENTRAL_VAULT_ID } });
-        if (vaultWallet && vaultWallet.safeHoldBalance >= price) {
-          await tx.wallet.update({
-            where: { id: vaultWallet.id },
-            data: { safeHoldBalance: { decrement: price } },
-          });
-        }
-
-        let buyerWallet = await tx.wallet.findUnique({ where: { userId: trade.buyerId } });
-        if (!buyerWallet) {
-          buyerWallet = await tx.wallet.create({
-            data: { userId: trade.buyerId, availableBalance: price },
-          });
-        } else {
-          const unfreezeAmt = Math.min(buyerWallet.frozenBalance, price);
-          buyerWallet = await tx.wallet.update({
-            where: { id: buyerWallet.id },
-            data: {
-              availableBalance: { increment: price },
-              ...(unfreezeAmt > 0 ? { frozenBalance: { decrement: unfreezeAmt } } : {}),
-            },
-          });
-        }
-
-        await tx.tradeSession.update({
-          where: { id: trade.id },
-          data: { status: 'CANCELLED_WITHDRAWN', withdrawnAt: new Date() },
-        });
-
-        await tx.product.update({
-          where: { id: trade.productId },
-          data: { status: 'AVAILABLE' },
-        });
-
-        await tx.ledgerEntry.create({
-          data: {
-            tradeSessionId: trade.id,
-            sourceWalletId: vaultWallet?.id,
-            destWalletId: buyerWallet.id,
-            amount: price,
-            txType: 'ESCROW_REFUND_WITHDRAWAL',
-            idempotencyKey: `DISPUTE_REFUND_${trade.id}_${Date.now()}`,
-            notes: `Admin adjudication: refund approved for buyer (${adminNotes || ''})`,
-          },
-        });
-
-        await tx.dispute.update({
-          where: { id: dispute.id },
-          data: {
-            status: 'RESOLVED_BUYER_REFUNDED',
-            adminNotes,
-            resolvedBy: resolverName,
-            resolvedAt: new Date(),
-          },
-        });
-      } else if (action === 'BAN_ACCUSED') {
-        await tx.user.update({
-          where: { id: dispute.accusedId },
-          data: { isBanned: true },
-        });
-        await tx.dispute.update({
-          where: { id: dispute.id },
-          data: {
-            status: dispute.status === 'OPEN_PENDING' ? 'INVESTIGATING' : dispute.status,
-            adminNotes: `${adminNotes || ''} [Accused account banned]`.trim(),
-            resolvedBy: resolverName,
-            resolvedAt: new Date(),
-          },
-        });
-      } else if (action === 'DISMISS') {
-        const buyerWallet = await tx.wallet.findUnique({ where: { userId: trade.buyerId } });
-        if (buyerWallet && buyerWallet.frozenBalance > 0) {
-          const unfreezeAmt = Math.min(buyerWallet.frozenBalance, price);
-          await tx.wallet.update({
-            where: { id: buyerWallet.id },
-            data: {
-              frozenBalance: { decrement: unfreezeAmt },
-              availableBalance: { increment: unfreezeAmt },
-            },
-          });
-        }
-
-        const restoredStatus = trade.depositedAt ? 'MONEY_IN_SAFE_HOLD' : 'NEGOTIATING';
-        await tx.tradeSession.update({
-          where: { id: trade.id },
-          data: { status: restoredStatus },
-        });
-
-        await tx.dispute.update({
-          where: { id: dispute.id },
-          data: {
-            status: 'DISMISSED',
-            adminNotes,
-            resolvedBy: resolverName,
-            resolvedAt: new Date(),
-          },
-        });
-      } else {
-        throw new Error(`Unsupported resolution action: ${action}`);
-      }
-
-      if (action !== 'BAN_ACCUSED' && dispute.accused.unresolvedReportsCount > 0) {
-        await tx.user.update({
-          where: { id: dispute.accusedId },
-          data: { unresolvedReportsCount: { decrement: 1 } },
-        });
-      }
-
-      await tx.chatMessage.create({
-        data: {
-          tradeSessionId: trade.id,
-          senderId: req.userId!,
-          messageText: `⚖️ ADMIN QARORI (${action.replace(/_/g, ' ')}): ${adminNotes || 'Tekshiruv yakunlandi.'}`,
-          isSystemEvent: true,
-          systemEventType: 'REPORT_FILED',
-        },
-      });
-    }, { maxWait: 15000, timeout: 25000 });
-
-    if (io) {
-      const nextStatus =
-        action === 'PAY_SELLER'
-          ? 'COMPLETED'
-          : action === 'REFUND_BUYER'
-          ? 'CANCELLED_WITHDRAWN'
-          : action === 'DISMISS'
-          ? (trade.depositedAt ? 'MONEY_IN_SAFE_HOLD' : 'NEGOTIATING')
-          : trade.status;
-      io.to(`trade_${trade.id}`).emit('trade_status_updated', {
-        tradeId: trade.id,
-        newStatus: nextStatus,
-      });
-      io.to(`trade_${trade.id}`).emit('trade_status_changed', {
-        tradeId: trade.id,
-        newStatus: nextStatus,
-      });
-    }
-
-    res.json({ success: true, message: `Dispute resolved with action: ${action}` });
+    res.json({ success: true, message: `Dispute resolved with action: ${act}` });
   } catch (error) {
+    if (sendEscrowError(res, error)) return;
     console.error('Resolve dispute error:', error);
     res.status(500).json({ error: 'Failed to resolve dispute' });
   }
 });
 
 export default router;
-
