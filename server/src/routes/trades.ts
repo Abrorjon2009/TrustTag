@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../db';
 import { io } from '../index';
-import { lockFunds, releaseToSeller, refundToBuyer, announceTradeEvent, announceDeposit, sendEscrowError, formatUzs } from '../services/escrowService';
+import { lockFunds, releaseToSeller, refundToBuyer, announceTradeEvent, announceClosedNegotiations, announceDeposit, sendEscrowError, formatUzs } from '../services/escrowService';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -344,7 +344,7 @@ router.post('/:id/deposit', requireAuth, async (req: AuthRequest, res) => {
 // POST /api/trades/:id/receive - Customer confirms receipt; escrow released to Seller
 router.post('/:id/receive', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { trade, amount } = await releaseToSeller(req.params.id, ['MONEY_IN_SAFE_HOLD'], {
+    const { trade, amount, closedNegotiations } = await releaseToSeller(req.params.id, ['MONEY_IN_SAFE_HOLD'], {
       requireBuyerId: req.userId!,
       reason: 'Buyer confirmed receipt',
     });
@@ -364,6 +364,7 @@ router.post('/:id/receive', requireAuth, async (req: AuthRequest, res) => {
         type: 'TRADE_RECEIVED',
       },
     });
+    await announceClosedNegotiations(closedNegotiations);
 
     res.json({ success: true, message: 'Trade successfully completed and money sent to Seller' });
   } catch (error) {

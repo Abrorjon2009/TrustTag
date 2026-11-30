@@ -188,6 +188,7 @@ export async function releaseToSellerTx(tx: Tx, tradeId: string, fromStatuses: s
   const sellerWallet = await creditAvailable(tx, trade.sellerId, price);
 
   await tx.product.update({ where: { id: trade.productId }, data: { status: 'SOLD' } });
+  const closedNegotiations = await closeOtherNegotiationsTx(tx, trade.productId, tradeId);
   await tx.user.update({ where: { id: trade.sellerId }, data: { successfulSalesCount: { increment: 1 } } });
   await tx.user.update({ where: { id: trade.buyerId }, data: { successfulBuysCount: { increment: 1 } } });
 
@@ -204,11 +205,64 @@ export async function releaseToSellerTx(tx: Tx, tradeId: string, fromStatuses: s
     },
   });
 
-  return { trade, amount: price };
+  return { trade, amount: price, closedNegotiations };
 }
 
 export function releaseToSeller(tradeId: string, fromStatuses: string[], opts: ReleaseOptions = {}) {
   return prisma.$transaction((tx) => releaseToSellerTx(tx, tradeId, fromStatuses, opts), TX_OPTIONS);
+}
+
+// ---------------------------------------------------------------------------
+// SOLD: close other buyers' open negotiations on the same product
+// ---------------------------------------------------------------------------
+
+export interface ClosedNegotiations {
+  productTitle: string;
+  trades: { id: string; buyerId: string }[];
+}
+
+/**
+ * Once a product is SOLD, every other trade still NEGOTIATING on it is dead.
+ * No money is held in a NEGOTIATING trade, so this is a status change only.
+ * Call inside the same transaction that marks the product SOLD, then pass the
+ * result to announceClosedNegotiations after commit.
+ */
+export async function closeOtherNegotiationsTx(tx: Tx, productId: string, soldTradeId: string): Promise<ClosedNegotiations> {
+  const open = await tx.tradeSession.findMany({
+    where: { productId, status: 'NEGOTIATING', id: { not: soldTradeId } },
+    select: { id: true, buyerId: true, product: { select: { title: true } } },
+  });
+  const trades: { id: string; buyerId: string }[] = [];
+  for (const t of open) {
+    // Conditional per-trade update: skip any that changed state concurrently.
+    const moved = await tx.tradeSession.updateMany({
+      where: { id: t.id, status: 'NEGOTIATING' },
+      data: { status: 'CANCELLED_WITHDRAWN', withdrawnAt: new Date() },
+    });
+    if (moved.count === 1) trades.push({ id: t.id, buyerId: t.buyerId });
+  }
+  return { productTitle: open[0]?.product.title ?? '', trades };
+}
+
+/** Post-commit: tell each buyer whose negotiation was closed that the item sold. Never throws. */
+export async function announceClosedNegotiations(closed: ClosedNegotiations | undefined) {
+  for (const t of closed?.trades ?? []) {
+    await announceTradeEvent({
+      tradeId: t.id,
+      actorId: CENTRAL_VAULT_ID,
+      newStatus: 'CANCELLED_WITHDRAWN',
+      chat: {
+        text: '❌ Bu mahsulot boshqa xaridorga sotildi. Savdo suhbati avtomatik yopildi.',
+        eventType: 'MONEY_WITHDRAWN',
+      },
+      notify: {
+        userIds: [t.buyerId],
+        title: 'Item sold to another buyer',
+        message: `"${closed!.productTitle}" was sold to another buyer, so your negotiation was closed.`,
+        type: 'TRADE_WITHDRAWN',
+      },
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,9 @@ import {
   sendEscrowError,
   ensureWallet,
   releaseToSellerTx,
+  closeOtherNegotiationsTx,
+  announceClosedNegotiations,
+  ClosedNegotiations,
   refundToBuyerTx,
   announceTradeEvent,
 } from '../services/escrowService';
@@ -238,6 +241,8 @@ router.post('/:id/resolve', requireAuth, async (req: AuthRequest, res) => {
     if (!dispute) return res.status(404).json({ error: 'Dispute not found', code: 'DISPUTE_NOT_FOUND' });
     const trade = dispute.tradeSession;
 
+    // Set inside the transaction when this resolution sells the product; announced after commit.
+    let closedNegotiations: ClosedNegotiations | undefined;
     const newTradeStatus = await prisma.$transaction(async (tx): Promise<string> => {
       // Dispute guard: only an open dispute can be acted on (blocks double resolution).
       const claimed = await tx.dispute.updateMany({
@@ -269,7 +274,7 @@ router.post('/:id/resolve', requireAuth, async (req: AuthRequest, res) => {
       } else if (!trade.withdrawnAt) {
         // Funds are still in the vault's safe-hold.
         if (act === 'PAY_SELLER') {
-          await releaseToSellerTx(tx, trade.id, ['UNDER_INVESTIGATION'], { reason });
+          ({ closedNegotiations } = await releaseToSellerTx(tx, trade.id, ['UNDER_INVESTIGATION'], { reason }));
           status = 'COMPLETED';
         } else if (act === 'REFUND_BUYER') {
           await refundToBuyerTx(tx, trade.id, ['UNDER_INVESTIGATION'], { reason });
@@ -333,10 +338,13 @@ router.post('/:id/resolve', requireAuth, async (req: AuthRequest, res) => {
             });
           }
           // The product went back on sale at withdrawal; only mark it sold if nobody else has it.
-          await tx.product.updateMany({
+          const sold = await tx.product.updateMany({
             where: { id: trade.productId, status: 'AVAILABLE' },
             data: { status: 'SOLD' },
           });
+          if (sold.count === 1) {
+            closedNegotiations = await closeOtherNegotiationsTx(tx, trade.productId, trade.id);
+          }
           await tx.user.update({ where: { id: trade.sellerId }, data: { successfulSalesCount: { increment: 1 } } });
           await tx.user.update({ where: { id: trade.buyerId }, data: { successfulBuysCount: { increment: 1 } } });
           status = 'COMPLETED';
@@ -383,6 +391,7 @@ router.post('/:id/resolve', requireAuth, async (req: AuthRequest, res) => {
         type: 'REPORT_FILED',
       },
     });
+    await announceClosedNegotiations(closedNegotiations);
 
     res.json({ success: true, message: `Dispute resolved with action: ${act}` });
   } catch (error) {

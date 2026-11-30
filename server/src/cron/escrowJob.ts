@@ -5,6 +5,7 @@ import {
   EscrowError,
   releaseToSeller,
   announceTradeEvent,
+  announceClosedNegotiations,
   formatUzs,
 } from '../services/escrowService';
 
@@ -44,7 +45,7 @@ export async function runEscrowAutoRelease() {
     }
 
     try {
-      const { trade, amount } = await releaseToSeller(c.id, ['MONEY_IN_SAFE_HOLD'], {
+      const { trade, amount, closedNegotiations } = await releaseToSeller(c.id, ['MONEY_IN_SAFE_HOLD'], {
         extraWhere: { autoReleaseAt: { lte: now } },
         reason: 'Auto-release after delivery window elapsed',
       });
@@ -65,6 +66,7 @@ export async function runEscrowAutoRelease() {
           type: 'TRADE_RECEIVED',
         },
       });
+      await announceClosedNegotiations(closedNegotiations);
 
       console.log(`✅ Escrow auto-release successful for trade: ${trade.id}`);
     } catch (err) {
