@@ -26,8 +26,8 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 
 ## Server (`server/src`)
 - `index.ts` mounts `/api/{auth,payments,upload,locations,products,trades,disputes,wallets,users}` + `/health`; exports `io`. `db.ts` exports `prisma`.
-- `middleware/auth.ts`: `requireAuth` sets `req.userId` and `req.user` (full Prisma User incl. `fullName`, `isAdmin`; rejects banned users); also `optionalAuth`, `AuthRequest`. JWT_SECRET has a hardcoded fallback (to fix).
-- `routes/auth.ts`: phone OTP, email OTP/password (scrypt), Google, Telegram (widget hash + bot deep-link sessions), demo-login, soft delete-account. Email goes via the Brevo API.
+- `middleware/auth.ts`: `requireAuth` sets `req.userId` and `req.user` (full Prisma User incl. `fullName`, `isAdmin`; rejects banned users); also `optionalAuth`, `AuthRequest`. JWT_SECRET is required in production (dev-only fallback); `verifyAccessToken` rejects refresh tokens.
+- `routes/auth.ts`: phone OTP, email OTP/password (scrypt), Google, Telegram (widget hash always verified outside local demo; bot deep-link sessions issued by `POST /telegram/session`, single-use, read once via `check-session`), demo-login, soft delete-account. Email goes via the Brevo API.
 - `services/escrowService.ts` — **the only place money moves for trades**:
   - Exports: `CENTRAL_VAULT_ID`, `Tx`, `TX_OPTIONS` ({maxWait:15000, timeout:25000}), `EscrowError(code, httpStatus, msg)`, `sendEscrowError(res, err): boolean`, `ensureVault(tx)`, `ensureWallet(tx, userId)`.
   - `lockFunds[Tx](tradeId, buyerId, paymentMethod='WALLET')`: NEGOTIATING → MONEY_IN_SAFE_HOLD, buyer available → vault safeHold. Key `escrow_lock_${tradeId}`.
@@ -38,7 +38,7 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 - `cron/escrowJob.ts`: releaseToSeller from MONEY_IN_SAFE_HOLD after `autoReleaseAt` (set at ship), skips active disputes, try/catch per trade.
 - `routes/payments.ts`: `GET /methods`; `/initiate`: WALLET → lockFunds; PAYME/CLICK return a checkout URL or 503 PROVIDER_NOT_CONFIGURED; UZCARD_HUMO rejected. The Payme webhook always returns -32504 (not implemented). Exports `sandboxTopupAllowed`.
 - `routes/wallets.ts`: topup only if `ALLOW_SANDBOX_TOPUP=true` (403 TOPUP_DISABLED, 400 TOPUP_LIMIT over `SANDBOX_TOPUP_MAX`). withdraw-bank is atomic, with a 10,000 UZS minimum (BELOW_MINIMUM) and a 16-digit card (INVALID_CARD). Card numbers are masked in GET.
-- `socket/index.ts`: rooms `trade_{id}`, `user_{id}`; events `trade_status_updated` + `trade_status_changed` (both emitted), `notification`, `new_message`. **No auth yet.**
+- `socket/index.ts`: rooms `trade_{id}`, `user_{id}`; events `trade_status_updated` + `trade_status_changed` (both emitted), `notification`, `new_message`. Handshake JWT auth (`auth: {token}`); anonymous sockets connect but can't join rooms; trade rooms need participant/admin; senderId comes from the token.
 
 ## Domain model
 - Central Vault user `00000000-0000-0000-0000-000000000000`; its wallet's `safeHoldBalance` holds all escrow.
@@ -64,4 +64,4 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 
 ## Current work
 Roadmap: phase 1 security/money → 2 broken features → 3 missing features (Payme/Click, image storage, push) → 4 UI + Expo Router → 5 tests/CI.
-The exact remaining phase-1 steps (disputes.ts rewrite design, mobile PaymentModal, then socket/upload/JWT/Telegram fixes) are in the auto-memory file `phase1-escrow-plan.md`. Start there.
+Phase 1 is complete (local commits on `phase-1-security`, not pushed). Known leftovers and user to-dos are in the auto-memory file `phase1-escrow-plan.md`. Next up: phase 2, starting with native token persistence.
