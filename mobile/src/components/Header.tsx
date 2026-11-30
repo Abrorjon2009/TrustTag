@@ -27,7 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAuth,
   notificationRefreshKey = 0,
 }) => {
-  const { currentUser, users, switchUser, logout } = useAuth();
+  const { currentUser, token, users, switchUser, logout } = useAuth();
   const { displayLocationName } = useLocation();
   const { t } = useTranslation();
   const [userDropdownVisible, setUserDropdownVisible] = useState(false);
@@ -49,16 +49,16 @@ export const Header: React.FC<HeaderProps> = ({
 
   useEffect(() => {
     if (!currentUser) return;
-    const socket = io(SOCKET_URL);
-    socket.emit('join_user', currentUser.id);
+    const socket = io(SOCKET_URL, { auth: { token } });
+    socket.emit('join_user');
     socket.on('notification', () => {
       fetchUnreadCount();
     });
     return () => {
-      socket.emit('leave_user', currentUser.id);
+      socket.emit('leave_user');
       socket.disconnect();
     };
-  }, [currentUser, fetchUnreadCount]);
+  }, [currentUser, token, fetchUnreadCount]);
 
   const shortLocation = displayLocationName
     ? displayLocationName.split('•')[0].trim().replace(/ City| Viloyati| Viloyat/g, '')

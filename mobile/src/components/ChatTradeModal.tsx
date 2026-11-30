@@ -38,7 +38,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
   onClose,
   onOpenReport,
 }) => {
-  const { currentUser, refreshCurrentUser } = useAuth();
+  const { currentUser, token, refreshCurrentUser } = useAuth();
   const [trade, setTrade] = useState<TradeSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -90,7 +90,7 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
       loadTradeData();
 
       // Connect socket
-      const socket = io(SOCKET_URL);
+      const socket = io(SOCKET_URL, { auth: { token } });
       socketRef.current = socket;
 
       socket.emit('join_trade', tradeId);
@@ -115,13 +115,12 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
         socket.disconnect();
       };
     }
-  }, [visible, tradeId, currentUser?.id, refreshTrigger]);
+  }, [visible, tradeId, currentUser?.id, token, refreshTrigger]);
 
   const handleSendMessage = () => {
     if (!inputText.trim() || !socketRef.current || !tradeId || !currentUser) return;
     socketRef.current.emit('send_message', {
       tradeSessionId: tradeId,
-      senderId: currentUser.id,
       text: inputText.trim(),
     });
     setInputText('');

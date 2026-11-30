@@ -1,42 +1,96 @@
 import { Server, Socket } from 'socket.io';
+import jwt from 'jsonwebtoken';
 import { prisma } from '../db';
+import { JWT_SECRET } from '../middleware/auth';
+
+const MAX_MESSAGE_LENGTH = 2000;
+
+interface SocketUser {
+  userId: string;
+  isAdmin: boolean;
+}
+
+/** Reads the identity established at handshake; null for anonymous sockets. */
+function authedUser(socket: Socket): SocketUser | null {
+  return (socket.data.user as SocketUser | undefined) ?? null;
+}
+
+async function canAccessTrade(user: SocketUser, tradeSessionId: string) {
+  const trade = await prisma.tradeSession.findUnique({
+    where: { id: tradeSessionId },
+    select: { buyerId: true, sellerId: true },
+  });
+  if (!trade) return null;
+  const isParticipant = trade.buyerId === user.userId || trade.sellerId === user.userId;
+  return isParticipant || user.isAdmin ? trade : null;
+}
 
 export function setupSocketHandlers(io: Server) {
+  // Handshake auth: clients pass `auth: { token }`. Anonymous sockets may still
+  // connect (the web Telegram login flow listens before it has a token), but they
+  // can't join rooms or send messages.
+  io.use(async (socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (typeof token !== 'string' || !token) return next();
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+      const user = await prisma.user.findUnique({
+        where: { id: decoded.userId },
+        select: { id: true, isAdmin: true, isBanned: true },
+      });
+      if (!user || user.isBanned) return next(new Error('UNAUTHORIZED'));
+      socket.data.user = { userId: user.id, isAdmin: user.isAdmin } satisfies SocketUser;
+      next();
+    } catch {
+      next(new Error('UNAUTHORIZED'));
+    }
+  });
+
   io.on('connection', (socket: Socket) => {
-    // Join a user-specific notification room
-    socket.on('join_user', (userId: string) => {
-      if (userId) {
-        socket.join(`user_${userId}`);
+    const user = authedUser(socket);
+
+    // Each authenticated socket gets its own notification room automatically.
+    if (user) socket.join(`user_${user.userId}`);
+
+    // Kept for older clients: the argument is ignored and only the caller's own room is joined.
+    socket.on('join_user', () => {
+      if (user) socket.join(`user_${user.userId}`);
+    });
+    socket.on('leave_user', () => {
+      if (user) socket.leave(`user_${user.userId}`);
+    });
+
+    // Join a trade chat room (participants and admins only)
+    socket.on('join_trade', async (tradeSessionId: unknown) => {
+      if (!user || typeof tradeSessionId !== 'string' || !tradeSessionId) return;
+      try {
+        if (await canAccessTrade(user, tradeSessionId)) {
+          socket.join(`trade_${tradeSessionId}`);
+        }
+      } catch (err) {
+        console.error('Socket join_trade error:', err);
       }
     });
 
-    socket.on('leave_user', (userId: string) => {
-      if (userId) {
-        socket.leave(`user_${userId}`);
-      }
+    socket.on('leave_trade', (tradeSessionId: unknown) => {
+      if (typeof tradeSessionId === 'string') socket.leave(`trade_${tradeSessionId}`);
     });
 
-    // Join a specific trade chat room
-    socket.on('join_trade', (tradeSessionId: string) => {
-      socket.join(`trade_${tradeSessionId}`);
-      console.log(`Socket ${socket.id} joined trade room: trade_${tradeSessionId}`);
-    });
-
-    // Leave a trade chat room
-    socket.on('leave_trade', (tradeSessionId: string) => {
-      socket.leave(`trade_${tradeSessionId}`);
-    });
-
-    // Send a new message
-    socket.on('send_message', async (data: { tradeSessionId: string; senderId: string; text: string }) => {
-      const { tradeSessionId, senderId, text } = data;
-      if (!tradeSessionId || !senderId || !text?.trim()) return;
+    // Send a new message. The sender is always the authenticated user; any
+    // client-supplied senderId is ignored.
+    socket.on('send_message', async (data: { tradeSessionId?: unknown; text?: unknown }) => {
+      if (!user || !data) return;
+      const { tradeSessionId } = data;
+      const text = typeof data.text === 'string' ? data.text.trim().slice(0, MAX_MESSAGE_LENGTH) : '';
+      if (typeof tradeSessionId !== 'string' || !tradeSessionId || !text) return;
+      const senderId = user.userId;
 
       try {
         const trade = await prisma.tradeSession.findUnique({
           where: { id: tradeSessionId },
           include: { product: { select: { title: true } } },
         });
+        // Only the buyer and seller can post (admins can read but not speak as a party).
         if (!trade || (trade.buyerId !== senderId && trade.sellerId !== senderId)) {
           return;
         }
@@ -45,7 +99,7 @@ export function setupSocketHandlers(io: Server) {
           data: {
             tradeSessionId,
             senderId,
-            messageText: text.trim(),
+            messageText: text,
             isSystemEvent: false,
           },
           include: {
@@ -73,7 +127,7 @@ export function setupSocketHandlers(io: Server) {
           data: {
             userId: recipientId,
             title: `💬 ${msg.sender.fullName}`,
-            message: `${trade.product.title}: ${text.trim().slice(0, 80)}`,
+            message: `${trade.product.title}: ${text.slice(0, 80)}`,
             type: 'NEW_MESSAGE',
             linkId: tradeSessionId,
           },
@@ -83,10 +137,5 @@ export function setupSocketHandlers(io: Server) {
         console.error('Socket send_message error:', err);
       }
     });
-
-    socket.on('disconnect', () => {
-      // Clean up
-    });
   });
 }
-
