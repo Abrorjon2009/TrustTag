@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Platform } from 'react-native';
 import { User } from '../types';
 import { api, setAuthToken } from '../api/client';
+import { readItem, writeItem, removeItem } from './sessionStorage';
 
 interface AuthContextType {
   currentUser: User | null;
@@ -38,30 +38,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [token, setTokenState] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Restore saved session on launch
+  const clearSession = async () => {
+    setAuthToken(null);
+    setTokenState(null);
+    setCurrentUser(null);
+    await Promise.all([removeItem(STORAGE_KEY_TOKEN), removeItem(STORAGE_KEY_USER)]);
+  };
+
+  // Restore saved session on launch (web: localStorage, native: SecureStore)
   const restoreSession = async () => {
     try {
-      if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-        const savedToken = localStorage.getItem(STORAGE_KEY_TOKEN);
-        const savedUserStr = localStorage.getItem(STORAGE_KEY_USER);
+      const savedToken = await readItem(STORAGE_KEY_TOKEN);
+      if (!savedToken) return;
 
-        if (savedToken && savedUserStr) {
-          const parsedUser = JSON.parse(savedUserStr);
-          setAuthToken(savedToken);
-          setTokenState(savedToken);
-          setCurrentUser(parsedUser);
+      setAuthToken(savedToken);
+      setTokenState(savedToken);
 
-          // Verify with server in background
-          try {
-            const me = await api.getMe();
-            if (me) {
-              setCurrentUser(me);
-              localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(me));
-            }
-          } catch (e) {
-            // Token might be expired
-            console.log('Session verification refreshed or token expired');
-          }
+      // Show the cached profile immediately (works offline), then verify.
+      const savedUserStr = await readItem(STORAGE_KEY_USER);
+      if (savedUserStr) {
+        try {
+          setCurrentUser(JSON.parse(savedUserStr));
+        } catch {
+          await removeItem(STORAGE_KEY_USER);
+        }
+      }
+
+      try {
+        const me = await api.getMe();
+        if (me) {
+          setCurrentUser(me);
+          await writeItem(STORAGE_KEY_USER, JSON.stringify(me));
+        }
+      } catch (e: any) {
+        // 401/403 = token expired, revoked or account banned/deleted: drop it.
+        // Anything else (offline, 5xx) keeps the cached session.
+        if (e?.status === 401 || e?.status === 403) {
+          await clearSession();
+        } else if (!savedUserStr) {
+          // No cached profile and the server is unreachable: nothing to show.
+          console.log('Session restore: server unreachable, will stay logged out');
+          setAuthToken(null);
+          setTokenState(null);
         }
       }
     } catch (err) {
@@ -93,21 +111,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setTokenState(newToken);
     setCurrentUser(user);
 
-    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY_TOKEN, newToken);
-      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
-    }
+    await writeItem(STORAGE_KEY_TOKEN, newToken);
+    await writeItem(STORAGE_KEY_USER, JSON.stringify(user));
   };
 
   const logout = () => {
-    setAuthToken(null);
-    setTokenState(null);
-    setCurrentUser(null);
-
-    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-      localStorage.removeItem(STORAGE_KEY_TOKEN);
-      localStorage.removeItem(STORAGE_KEY_USER);
-    }
+    void clearSession();
   };
 
   const refreshCurrentUser = async () => {
@@ -116,11 +125,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const fresh = await api.getMe();
       if (fresh) {
         setCurrentUser(fresh);
-        if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(fresh));
-        }
+        await writeItem(STORAGE_KEY_USER, JSON.stringify(fresh));
       }
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.status === 401 || e?.status === 403) {
+        await clearSession();
+        return;
+      }
       console.error('Failed to refresh user profile:', e);
     }
   };
@@ -147,9 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
       setCurrentUser(found);
-      if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(found));
-      }
+      await writeItem(STORAGE_KEY_USER, JSON.stringify(found));
     }
   };
 
