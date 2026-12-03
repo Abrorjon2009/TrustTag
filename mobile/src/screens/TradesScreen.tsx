@@ -1,11 +1,12 @@
 import React, { useState, useCallback } from 'react';
-import { Text, View, SafeAreaView, RefreshControl, TouchableOpacity, ActivityIndicator, FlatList, Image } from 'react-native';
+import { Text, View, SafeAreaView, RefreshControl, TouchableOpacity, FlatList, Image } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { formatPrice } from '../utils/formatters';
 import { Header } from '../components/Header';
+import { EmptyState } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../locales/i18n';
 import { useShopData } from '../context/ShopDataContext';
@@ -141,9 +142,7 @@ export function TradesScreen() {
             </View>
 
             {isLoadingTrades ? (
-              <View style={styles.centerLoader}>
-                <ActivityIndicator size="large" color={THEME.colors.primary} />
-              </View>
+              <EmptyState loading />
             ) : (
               (() => {
                 const filteredTrades = userTrades.filter((t) => {
@@ -154,20 +153,14 @@ export function TradesScreen() {
 
                 if (filteredTrades.length === 0) {
                   return (
-                    <View style={styles.emptyContainer}>
-                      <Ionicons name="chatbubbles-outline" size={54} color={THEME.colors.textMuted} />
-                      <Text style={styles.emptyTitle}>{t.noChatsYet || 'Hozircha chatlar mavjud emas'}</Text>
-                      <Text style={styles.emptySubtitle}>
-                        Bozordagi mahsulotlarni ko'rib, sotuvchi bilan suhbat boshlang yoki o'z e'loningizni joylashtiring!
-                      </Text>
-                      <TouchableOpacity
-                        style={styles.emptyActionBtn}
-                        onPress={() => router.navigate('/')}
-                      >
-                        <Ionicons name="storefront-outline" size={18} color="#FFF" />
-                        <Text style={styles.emptyActionBtnText}>Bozorga O'tish</Text>
-                      </TouchableOpacity>
-                    </View>
+                    <EmptyState
+                      icon="chatbubbles-outline"
+                      title={t.noChatsYet}
+                      message={t.noChatsSub}
+                      actionLabel={t.goToMarket}
+                      actionIcon="storefront-outline"
+                      onAction={() => router.navigate('/')}
+                    />
                   );
                 }
 
@@ -282,24 +275,16 @@ export function TradesScreen() {
         {chatsSubTab === 'MY_PRODUCTS' && (
           <View style={{ flex: 1 }}>
             {isLoadingMyProducts ? (
-              <View style={styles.centerLoader}>
-                <ActivityIndicator size="large" color={THEME.colors.primary} />
-              </View>
+              <EmptyState loading />
             ) : myProducts.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <Ionicons name="cube-outline" size={54} color={THEME.colors.textMuted} />
-                <Text style={styles.emptyTitle}>{t.noProductsListed || 'Siz hali e\'lon joylashtirmagansiz'}</Text>
-                <Text style={styles.emptySubtitle}>
-                  Mahsulotingizni joylashtiring, xaridorlardan kelgan barcha savdo xabarlari va takliflar shu yerda aks etadi!
-                </Text>
-                <TouchableOpacity
-                  style={styles.emptyActionBtn}
-                  onPress={() => openAddProduct()}
-                >
-                  <Ionicons name="add-circle" size={18} color="#FFF" />
-                  <Text style={styles.emptyActionBtnText}>{t.addProduct || 'E\'lon Berish'}</Text>
-                </TouchableOpacity>
-              </View>
+              <EmptyState
+                icon="cube-outline"
+                title={t.noProductsListed}
+                message={t.noProductsSub}
+                actionLabel={t.addProduct}
+                actionIcon="add-circle"
+                onAction={openAddProduct}
+              />
             ) : (
               <FlatList
                 data={myProducts}

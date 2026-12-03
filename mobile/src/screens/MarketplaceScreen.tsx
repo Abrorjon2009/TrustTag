@@ -11,6 +11,7 @@ import { KingKongGrid } from '../components/KingKongGrid';
 import { ProductCard } from '../components/ProductCard';
 import { FilterModal, ProductFilters } from '../components/FilterModal';
 import { Header } from '../components/Header';
+import { EmptyState } from '../components/ui';
 import { useLocation } from '../context/LocationContext';
 import { useTranslation } from '../locales/i18n';
 import { useShopData } from '../context/ShopDataContext';
@@ -228,18 +229,9 @@ export function MarketplaceScreen() {
 
           {/* 2-Column Waterfall / Masonry Grid */}
           {isLoadingProducts && !isRefreshing ? (
-            <View style={styles.centerLoader}>
-              <ActivityIndicator size="large" color={THEME.colors.primary} />
-              <Text style={styles.loaderText}>Finding products matching your location...</Text>
-            </View>
+            <EmptyState loading message={t.findingProducts} />
           ) : products.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="search-outline" size={48} color={THEME.colors.textMuted} />
-              <Text style={styles.emptyTitle}>No matching items found</Text>
-              <Text style={styles.emptySubtitle}>
-                Try clearing your location filter or selecting "All Locations" to see items available nationwide.
-              </Text>
-            </View>
+            <EmptyState icon="search-outline" title={t.noMatchingTitle} message={t.noMatchingSub} />
           ) : (
             <View style={styles.masonryGrid}>
               {/* Column 1 */}
