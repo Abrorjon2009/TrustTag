@@ -20,7 +20,9 @@ export default function RootLayout() {
             <View style={styles.mobilePhoneFrame}>
               <ShopDataProvider>
                 <AppModalsProvider>
-                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }}>
+                    <Stack.Screen name="(tabs)" />
+                  </Stack>
                 </AppModalsProvider>
               </ShopDataProvider>
             </View>
