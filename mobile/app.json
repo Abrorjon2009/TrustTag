@@ -43,7 +43,8 @@
           "backgroundColor": "#FFFFFF",
           "resizeMode": "contain"
         }
-      ]
+      ],
+      "expo-image"
     ],
     "extra": {
       "eas": {

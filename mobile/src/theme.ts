@@ -1,63 +1,87 @@
+/**
+ * Legacy theme, kept only so screens that haven't been redesigned yet still compile.
+ * Phase 5.1 remapped every value onto the new palette (src/design/tokens.ts), so the
+ * old blue look is gone. New code must use `useTheme()` / `src/design` instead.
+ * This file is removed in phase 5.14.
+ */
+import { palettes } from './design/tokens';
+
+const p = palettes.light;
+
+/** Soft tints for status backgrounds (warm, never blue). */
+const tint = {
+  neutral: '#EDE9E3',
+  success: '#E3F0E8',
+  saffron: '#FBEFD6',
+  danger: '#F6E1DF',
+};
+
+const noShadow = {
+  shadowColor: p.ink,
+  shadowOffset: { width: 0, height: 0 },
+  shadowOpacity: 0,
+  shadowRadius: 0,
+  elevation: 0,
+};
+
 export const THEME = {
   colors: {
-    // Primary Modern Sapphire Blue (Calm, trustworthy, gentle on the eye)
-    primary: '#2563EB',          // Modern Royal Sapphire Blue
-    primaryDark: '#1D4ED8',      // Deeper Royal Blue
-    primaryLight: '#3B82F6',     // Sky Accent Blue
-    primaryTint: '#EFF6FF',      // Gentle, soothing ice-blue tint for chips & badges
+    // Former blue primary → ink.
+    primary: p.ink,
+    primaryDark: p.ink,
+    primaryLight: p.ink,
+    primaryTint: tint.neutral,
 
-    // TrustTag Official Brand Colors (from official Logo)
-    brandNavy: '#073B63',        // TrustTag Official Deep Navy ("Trust" & Shield Left)
-    brandNavyDark: '#042C4C',
-    brandGreen: '#19AB60',       // TrustTag Official Tag Green ("tag" & Tag Right)
-    brandGreenLight: '#E8FBF1',
+    brandNavy: p.ink,
+    brandNavyDark: p.ink,
+    brandGreen: p.success,
+    brandGreenLight: tint.success,
 
-    // Supporting Dark Blue & Slate Framing
-    darkBlue: '#0F172A',         // Midnight Slate Blue (Clean, high-end)
-    darkBlueLight: '#1E293B',
-    darkBlueTint: '#F1F5F9',
+    darkBlue: p.ink,
+    darkBlueLight: p.ink,
+    darkBlueTint: tint.neutral,
 
-    black: '#0F172A',            // Deep Dark Slate (replaces harsh stark black for softer readability)
-    white: '#FFFFFF',            // Pure White (#FFFFFF)
+    black: p.ink,
+    white: '#FFFFFF',
 
-    // Status Colors
-    success: '#16A34A',          // Success Emerald Green (for verified SafeTrade checkmarks as shown in Figma spec)
-    safeGreen: '#16A34A',        // Muted Emerald (escrow security indicators)
-    safeGreenLight: '#ECFDF5',
-    safeGreenDark: '#047857',
-    info: '#3B82F6',             // Info Blue
-    infoLight: '#EFF6FF',
-    alertRed: '#EF4444',         // Alert Red
-    alertRedLight: '#FEE2E2',
-    vipGold: '#F59E0B',          // VIP Gold
-    vipGoldLight: '#FEF3C7',
+    // Status
+    success: p.success,
+    safeGreen: p.success,
+    safeGreenLight: tint.success,
+    safeGreenDark: p.success,
+    info: p.muted,
+    infoLight: tint.neutral,
+    alertRed: p.danger,
+    alertRedLight: tint.danger,
+    vipGold: p.saffron,
+    vipGoldLight: tint.saffron,
 
-    // Surfaces & Backgrounds
-    background: '#F8FAFC',       // Soothing Slate White Canvas
-    canvasBg: '#F8FAFC',
-    card: '#FFFFFF',             // Pure White Card Surface
-    surface: '#FFFFFF',
-    surfaceElevated: '#FFFFFF',
+    // Surfaces
+    background: p.paper,
+    canvasBg: p.paper,
+    card: p.surface,
+    surface: p.surface,
+    surfaceElevated: p.surface,
 
-    // Typography
-    textPrimary: '#0F172A',      // Midnight Dark Slate (soft on eyes, high contrast)
-    textDark: '#0F172A',
-    textSecondary: '#64748B',    // Slate 500 (balanced secondary)
-    textMuted: '#94A3B8',        // Slate 400
-    borderSubtle: '#E2E8F0',     // Hairline soft border
-    borderMedium: '#CBD5E1',
+    // Text + borders
+    textPrimary: p.ink,
+    textDark: p.ink,
+    textSecondary: p.muted,
+    textMuted: p.muted,
+    borderSubtle: p.line,
+    borderMedium: p.lineStrong,
 
-    // Trade Stage Banners
-    stage1Gray: '#64748B',
-    stage1GrayBg: '#F1F5F9',
-    stage2Green: '#2563EB',
-    stage2GreenBg: '#EFF6FF',
-    stage3Blue: '#1D4ED8',
-    stage3BlueBg: '#EFF6FF',
-    stage3Yellow: '#D97706',
-    stage3YellowBg: '#FEF3C7',
-    stage4Red: '#DC2626',
-    stage4RedBg: '#FEE2E2',
+    // Trade stage banners
+    stage1Gray: p.muted,
+    stage1GrayBg: tint.neutral,
+    stage2Green: p.ink,
+    stage2GreenBg: tint.neutral,
+    stage3Blue: p.ink,
+    stage3BlueBg: tint.neutral,
+    stage3Yellow: '#8A5A00',
+    stage3YellowBg: tint.saffron,
+    stage4Red: p.danger,
+    stage4RedBg: tint.danger,
   },
   typography: {
     heading1: { fontSize: 22, fontWeight: '700' as const },
@@ -87,27 +111,10 @@ export const THEME = {
     xxl: 24,
     pill: 9999,
   },
+  // The new design has no shadows: borders separate surfaces. Keys kept for old call sites.
   shadows: {
-    card: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.04,
-      shadowRadius: 6,
-      elevation: 2,
-    },
-    hover: {
-      shadowColor: '#2563EB',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.2,
-      shadowRadius: 10,
-      elevation: 4,
-    },
-    float: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.08,
-      shadowRadius: 14,
-      elevation: 6,
-    },
+    card: noShadow,
+    hover: noShadow,
+    float: noShadow,
   },
 };

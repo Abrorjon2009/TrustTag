@@ -20,7 +20,7 @@ Checks for every sub-phase:
 ## Status
 | # | Sub-phase | Done |
 |---|---|---|
-| 5.1 | Foundation: deps, fonts, tokens, motion | ☐ |
+| 5.1 | Foundation: deps, fonts, tokens, motion | ✅ |
 | 5.2 | Primitives | ☐ |
 | 5.3 | Navigation + InboxContext (badges, action strip) | ☐ |
 | 5.4 | Home feed | ☐ |
