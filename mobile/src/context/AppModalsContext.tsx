@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { router } from 'expo-router';
 import { Product } from '../types';
 import { api } from '../api/client';
 import { useAuth } from './AuthContext';
@@ -6,19 +7,18 @@ import { useShopData } from './ShopDataContext';
 import { listenForTradeTaps } from '../utils/pushNotifications';
 
 import { LocationPickerModal } from '../components/LocationPickerModal';
-import { ProductDetailModal } from '../components/ProductDetailModal';
 import { AddProductModal } from '../components/AddProductModal';
-import { ChatTradeModal } from '../components/ChatTradeModal';
 import { ReportModal } from '../components/ReportModal';
 import { WalletModal } from '../components/WalletModal';
 import { AdminDisputeModal } from '../components/AdminDisputeModal';
 import { NotificationModal } from '../components/NotificationModal';
 import { AuthModal } from '../components/AuthModal';
-import { SellerProfileModal } from '../components/SellerProfileModal';
 import { EditProfileModal } from '../components/EditProfileModal';
 
 // App-wide overlay modals, mounted once in the root layout so any screen can
-// open them. Screen-local modals (e.g. FilterModal) stay in their screen.
+// open them. Product, seller and trade screens are routes (src/app/product|
+// seller|trade/[id].tsx) so they can be deep-linked; open* pushes them.
+// Screen-local modals (e.g. FilterModal) stay in their screen.
 interface AppModalsContextValue {
   openAuth: () => void;
   openWallet: () => void;
@@ -27,9 +27,14 @@ interface AppModalsContextValue {
   openAdmin: () => void;
   openNotifications: () => void;
   openEditProfile: () => void;
+  openReport: (tradeSessionId: string) => void;
   openProduct: (product: Product) => void;
   openSeller: (sellerId: string) => void;
   openTrade: (tradeId: string) => void;
+  /** Product last opened from a list, so the product route can skip a fetch. */
+  getCachedProduct: (productId: string) => Product | null;
+  /** Starts a trade for the signed-in buyer; returns its id, or null on failure. */
+  startTrade: (product: Product, agreedPrice: number) => Promise<string | null>;
 }
 
 const AppModalsContext = createContext<AppModalsContextValue | undefined>(undefined);
@@ -45,31 +50,8 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const [adminVisible, setAdminVisible] = useState(false);
   const [notificationsVisible, setNotificationsVisible] = useState(false);
   const [editProfileVisible, setEditProfileVisible] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [sellerProfileId, setSellerProfileId] = useState<string | null>(null);
-  const [activeTradeId, setActiveTradeId] = useState<string | null>(null);
   const [reportTradeId, setReportTradeId] = useState<string | null>(null);
-
-  // Tapping a push notification opens that trade's chat (signed-in users only).
-  useEffect(() => {
-    if (!currentUser?.id) return;
-    return listenForTradeTaps((tradeId) => setActiveTradeId(tradeId));
-  }, [currentUser?.id]);
-
-  const handleStartTrade = async (product: Product, agreedPrice: number) => {
-    if (!currentUser) return;
-    try {
-      const trade = await api.startTrade({
-        productId: product.id,
-        buyerId: currentUser.id,
-        agreedPrice,
-      });
-      setSelectedProduct(null);
-      setActiveTradeId(trade.id);
-    } catch (err: any) {
-      alert(`Could not start trade: ${err.message}`);
-    }
-  };
+  const productCache = useRef(new Map<string, Product>());
 
   const openAuth = useCallback(() => setAuthVisible(true), []);
   const openWallet = useCallback(() => setWalletVisible(true), []);
@@ -78,9 +60,35 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const openAdmin = useCallback(() => setAdminVisible(true), []);
   const openNotifications = useCallback(() => setNotificationsVisible(true), []);
   const openEditProfile = useCallback(() => setEditProfileVisible(true), []);
-  const openProduct = useCallback((p: Product) => setSelectedProduct(p), []);
-  const openSeller = useCallback((id: string) => setSellerProfileId(id), []);
-  const openTrade = useCallback((id: string) => setActiveTradeId(id), []);
+  const openReport = useCallback((id: string) => setReportTradeId(id), []);
+  const openProduct = useCallback((p: Product) => {
+    productCache.current.set(p.id, p);
+    router.push(`/product/${p.id}`);
+  }, []);
+  const openSeller = useCallback((id: string) => router.push(`/seller/${id}`), []);
+  const openTrade = useCallback((id: string) => router.push(`/trade/${id}`), []);
+  const getCachedProduct = useCallback((id: string) => productCache.current.get(id) ?? null, []);
+
+  const userId = currentUser?.id;
+  const startTrade = useCallback(
+    async (product: Product, agreedPrice: number) => {
+      if (!userId) return null;
+      try {
+        const trade = await api.startTrade({ productId: product.id, buyerId: userId, agreedPrice });
+        return trade.id as string;
+      } catch (err: any) {
+        alert(`Could not start trade: ${err.message}`);
+        return null;
+      }
+    },
+    [userId],
+  );
+
+  // Tapping a push notification opens that trade's chat (signed-in users only).
+  useEffect(() => {
+    if (!userId) return;
+    return listenForTradeTaps(openTrade);
+  }, [userId, openTrade]);
 
   const value = useMemo(
     () => ({
@@ -91,9 +99,12 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
       openAdmin,
       openNotifications,
       openEditProfile,
+      openReport,
       openProduct,
       openSeller,
       openTrade,
+      getCachedProduct,
+      startTrade,
     }),
     [
       openAuth,
@@ -103,9 +114,12 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
       openAdmin,
       openNotifications,
       openEditProfile,
+      openReport,
       openProduct,
       openSeller,
       openTrade,
+      getCachedProduct,
+      startTrade,
     ],
   );
 
@@ -114,22 +128,6 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
       {children}
 
       <LocationPickerModal visible={locationVisible} onClose={() => setLocationVisible(false)} />
-
-      <ProductDetailModal
-        product={selectedProduct}
-        visible={Boolean(selectedProduct)}
-        onClose={() => setSelectedProduct(null)}
-        onStartTrade={handleStartTrade}
-        onOpenSellerProfile={(id) => setSellerProfileId(id)}
-        onRequireAuth={() => setAuthVisible(true)}
-      />
-
-      <SellerProfileModal
-        sellerId={sellerProfileId}
-        visible={Boolean(sellerProfileId)}
-        onClose={() => setSellerProfileId(null)}
-        onSelectProduct={setSelectedProduct}
-      />
 
       <EditProfileModal visible={editProfileVisible} onClose={() => setEditProfileVisible(false)} />
 
@@ -140,17 +138,6 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
           notifyProductsChanged();
           fetchMyProducts();
         }}
-      />
-
-      <ChatTradeModal
-        tradeId={activeTradeId}
-        visible={Boolean(activeTradeId)}
-        onClose={() => {
-          setActiveTradeId(null);
-          fetchUserTrades();
-          fetchMyProducts();
-        }}
-        onOpenReport={(tId) => setReportTradeId(tId)}
       />
 
       <ReportModal
@@ -168,7 +155,7 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
         visible={notificationsVisible}
         onClose={() => setNotificationsVisible(false)}
         onSelectNotification={(linkId) => {
-          if (linkId) setActiveTradeId(linkId);
+          if (linkId) openTrade(linkId);
         }}
       />
 

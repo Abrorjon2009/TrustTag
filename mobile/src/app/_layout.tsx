@@ -11,6 +11,12 @@ import { AppModalsProvider } from '../context/AppModalsContext';
 // Completes a pending OAuth popup/redirect (web Google sign-in) as early as possible.
 WebBrowser.maybeCompleteAuthSession();
 
+const overlayRoute = {
+  presentation: 'transparentModal',
+  animation: 'none',
+  contentStyle: { backgroundColor: 'transparent' },
+} as const;
+
 export default function RootLayout() {
   return (
     <LanguageProvider>
@@ -22,6 +28,11 @@ export default function RootLayout() {
                 <AppModalsProvider>
                   <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }}>
                     <Stack.Screen name="(tabs)" />
+                    {/* The screens below render their own RN Modal, so the route itself is a
+                        see-through overlay that keeps the tabs visible underneath. */}
+                    <Stack.Screen name="product/[id]" options={overlayRoute} />
+                    <Stack.Screen name="seller/[id]" options={overlayRoute} />
+                    <Stack.Screen name="trade/[id]" options={overlayRoute} />
                   </Stack>
                 </AppModalsProvider>
               </ShopDataProvider>
