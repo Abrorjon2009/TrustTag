@@ -195,6 +195,14 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Seller profile: avatar, name, stats line, their listings grid (reuse ProductCard).
 - Commit: `feat(mobile): phase 5.5 product detail and seller`
 
+**Hand-off from 5.4:**
+- `ProductCard` (`src/components/ProductCard.tsx`) is the redesigned feed card: props `{product, onPress, isFavorite?, onToggleFavorite?}`. Reuse it as-is for the seller listings grid; the 2-column split (`idx % 2 === col`, gap `space.xl`) and the skeleton grid are in `MarketplaceScreen.renderGrid` (copy that pattern; no shared component yet).
+- Favourite heart rule: 48dp hit area, 34px disc; saved = ink disc + onInk heart, unsaved = surface disc + hairline + ink stroke heart. No red. Use the same treatment on the detail gallery.
+- `Skeleton` `height` now takes `DimensionValue`; for a square photo placeholder wrap it in a `View` with `aspectRatio: 1` and pass `height="100%"`.
+- i18n keys added: `feedNew`, `cardSalesCount` ("{n} ta savdo", replace `{n}`), `cardSellerFallback`, `favAdd`, `favRemove`, `searchClear`. Reuse `cardSalesCount` for the seller stats line.
+- Home header collapse = reanimated `scrollY` shared value outside an `Animated.ScrollView`; load-more is called via `scheduleOnRN` from the scroll worklet through a ref (avoids stale closures). Same trick works for a collapsing gallery header.
+- `KingKongGrid` and the old Home keys in `screenStyles.ts` are deleted. `Header` still has an `onOpenLocationPicker` prop that Home no longer passes (the city link moved into the feed heading); leave it.
+
 ### 5.6 Trade room (`ChatTradeModal`, `src/app/trade/[id].tsx`)
 - Match the Trade board: top bar (back, thumb, title, "Sotuvchi: X · N ta savdo", more), plum panel with lock, amount, 3-segment track, "Navbat sizda…" sentence that changes by role/stage, one saffron action, red "Muammo bormi? Nizo ochish" link.
 - Panel states: NEGOTIATING (paper, not plum: no money held yet; saffron "Pulni saqlovga qoʻyish" for buyer), MONEY_IN_SAFE_HOLD (plum), COMPLETED (success line + amount, no plum), CANCELLED (muted), UNDER_INVESTIGATION (danger outline, admin note).
