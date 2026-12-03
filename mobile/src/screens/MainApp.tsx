@@ -1,7 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import * as WebBrowser from 'expo-web-browser';
-
-WebBrowser.maybeCompleteAuthSession();
 import {
   StyleSheet,
   Text,
@@ -18,37 +15,37 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { THEME } from './src/theme';
-import { Product, TradeSession } from './src/types';
-import { api } from './src/api/client';
-import { AuthProvider, useAuth } from './src/context/AuthContext';
-import { LocationProvider, useLocation } from './src/context/LocationContext';
-import { LanguageProvider, useTranslation } from './src/locales/i18n';
-import { formatPrice, formatPhoneNumber } from './src/utils/formatters';
+import { THEME } from '../theme';
+import { Product, TradeSession } from '../types';
+import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { useLocation } from '../context/LocationContext';
+import { useTranslation } from '../locales/i18n';
+import { formatPrice, formatPhoneNumber } from '../utils/formatters';
 
-import { Header } from './src/components/Header';
-import { SearchBar } from './src/components/SearchBar';
-import { KingKongGrid } from './src/components/KingKongGrid';
-import { ProductCard } from './src/components/ProductCard';
-import { LocationPickerModal } from './src/components/LocationPickerModal';
-import { ProductDetailModal } from './src/components/ProductDetailModal';
-import { AddProductModal } from './src/components/AddProductModal';
-import { ChatTradeModal } from './src/components/ChatTradeModal';
-import { ReportModal } from './src/components/ReportModal';
-import { WalletModal } from './src/components/WalletModal';
-import { AdminDisputeModal } from './src/components/AdminDisputeModal';
-import { NotificationModal } from './src/components/NotificationModal';
-import { AuthModal } from './src/components/AuthModal';
-import { FilterModal, ProductFilters } from './src/components/FilterModal';
-import { SellerProfileModal } from './src/components/SellerProfileModal';
-import { EditProfileModal } from './src/components/EditProfileModal';
-import { listenForTradeTaps } from './src/utils/pushNotifications';
+import { Header } from '../components/Header';
+import { SearchBar } from '../components/SearchBar';
+import { KingKongGrid } from '../components/KingKongGrid';
+import { ProductCard } from '../components/ProductCard';
+import { LocationPickerModal } from '../components/LocationPickerModal';
+import { ProductDetailModal } from '../components/ProductDetailModal';
+import { AddProductModal } from '../components/AddProductModal';
+import { ChatTradeModal } from '../components/ChatTradeModal';
+import { ReportModal } from '../components/ReportModal';
+import { WalletModal } from '../components/WalletModal';
+import { AdminDisputeModal } from '../components/AdminDisputeModal';
+import { NotificationModal } from '../components/NotificationModal';
+import { AuthModal } from '../components/AuthModal';
+import { FilterModal, ProductFilters } from '../components/FilterModal';
+import { SellerProfileModal } from '../components/SellerProfileModal';
+import { EditProfileModal } from '../components/EditProfileModal';
+import { listenForTradeTaps } from '../utils/pushNotifications';
 
 const EMPTY_FILTERS: ProductFilters = { minPrice: '', maxPrice: '', condition: '', negotiableOnly: false };
 
 const PRODUCTS_PAGE_SIZE = 30;
 
-function MainApp() {
+export function MainApp() {
   const { currentUser, logout } = useAuth();
   const { selectedRegion, selectedDistrict, selectedCity } = useLocation();
   const { lang, setLang, t } = useTranslation();
@@ -957,7 +954,7 @@ function MainApp() {
           {!currentUser ? (
             <View style={styles.guestProfileCard}>
               <Image
-                source={require('./assets/logo-mark.png')}
+                source={require('../../assets/logo-mark.png')}
                 style={{ width: 68, height: 82, marginBottom: 16 }}
                 resizeMode="contain"
               />
@@ -1201,7 +1198,7 @@ function MainApp() {
           {/* Trusttag Brand Footer */}
           <View style={styles.brandFooter}>
             <Image
-              source={require('./assets/logo-mark.png')}
+              source={require('../../assets/logo-mark.png')}
               style={{ width: 28, height: 34, opacity: 0.85, marginBottom: 4 }}
               resizeMode="contain"
             />
@@ -1391,43 +1388,7 @@ function MainApp() {
   );
 }
 
-export default function App() {
-  return (
-    <LanguageProvider>
-      <AuthProvider>
-        <LocationProvider>
-          <View style={styles.webDesktopBackground}>
-            <View style={styles.mobilePhoneFrame}>
-              <MainApp />
-            </View>
-          </View>
-        </LocationProvider>
-      </AuthProvider>
-    </LanguageProvider>
-  );
-}
-
 const styles = StyleSheet.create({
-  webDesktopBackground: {
-    flex: 1,
-    backgroundColor: Platform.OS === 'web' ? '#0B192C' : '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: '100%',
-    height: Platform.OS === 'web' ? '100vh' : '100%',
-  },
-  mobilePhoneFrame: {
-    width: '100%',
-    maxWidth: 440,
-    height: '100%',
-    maxHeight: Platform.OS === 'web' ? '96vh' : '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: Platform.OS === 'web' ? 32 : 0,
-    overflow: 'hidden',
-    borderWidth: Platform.OS === 'web' ? 6 : 0,
-    borderColor: '#000000',
-    elevation: 10,
-  },
   safeArea: {
     flex: 1,
     backgroundColor: '#FFFFFF',
