@@ -8,7 +8,8 @@ Scope: `mobile/` only. **No server changes, no schema changes, no money logic ch
 1. `git checkout phase-5-redesign && git log --oneline -8`.
 2. Find the first unticked row in **Status**, read only that section of this file.
 3. Obey CLAUDE.md context hygiene: grep first, read big files (AuthModal, i18n.tsx, ChatTradeModal, AddProductModal, screenStyles.ts) in ≤150-line chunks.
-4. Finish → run the checks → commit → tick the row (same commit) → stop and tell the user what to look at.
+4. Finish → run the checks → commit → tick the row (same commit) → **push** → stop and tell the user what to look at.
+5. **The user tests only the web build on Vercel** (https://trusttag-mobile.vercel.app/), which builds from `main`. Before asking them to test anything: `git push origin phase-5-redesign`, then `git checkout main && git merge --ff-only phase-5-redesign && git push origin main && git checkout phase-5-redesign`. Say in the message that it was pushed (Render also redeploys; harmless, the server is unchanged). Standing permission from the user, 2026-12-03.
 
 Checks for every sub-phase:
 - `cd mobile && npx tsc --noEmit 2>&1 | head -40` (must be clean)

@@ -15,7 +15,7 @@ Owner is a solo dev; Claude acts as CEO: decide autonomously, $0 budget (free ti
 - Root: `npm run dev:server`, `npm run web`, `npm run dev:mobile`, `npm run build:android`, `npm run build`, `npm start`
 - Type-check: `cd server && npx tsc --noEmit` and `cd mobile && npx tsc --noEmit` (ESLint not configured yet).
 - Prisma: `npx prisma generate` (postinstall runs generate + tsc). No test suite yet.
-- Git: do phase 5 on branch `phase-5-redesign` (from `main`); `main` is the PR base and pushing it deploys Render + Vercel. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Git: do phase 5 on branch `phase-5-redesign` (from `main`); `main` is the PR base and pushing it deploys Render + Vercel. The user tests only the web build on Vercel (builds from `main`): before asking them to test, push the branch and fast-forward + push `main` (standing permission; say so in the message). Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## DANGER: environment
 - `server/.env` = **live Supabase prod DB**. Never print it. Never run migrations, seed, or write-tests without asking. Don't boot the server locally (it would hit prod). Avoid schema migrations (no dev DB; the user declined one).
