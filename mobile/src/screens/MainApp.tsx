@@ -16,7 +16,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
-import { Product, TradeSession } from '../types';
+import { Product } from '../types';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLocation } from '../context/LocationContext';
@@ -27,19 +27,9 @@ import { Header } from '../components/Header';
 import { SearchBar } from '../components/SearchBar';
 import { KingKongGrid } from '../components/KingKongGrid';
 import { ProductCard } from '../components/ProductCard';
-import { LocationPickerModal } from '../components/LocationPickerModal';
-import { ProductDetailModal } from '../components/ProductDetailModal';
-import { AddProductModal } from '../components/AddProductModal';
-import { ChatTradeModal } from '../components/ChatTradeModal';
-import { ReportModal } from '../components/ReportModal';
-import { WalletModal } from '../components/WalletModal';
-import { AdminDisputeModal } from '../components/AdminDisputeModal';
-import { NotificationModal } from '../components/NotificationModal';
-import { AuthModal } from '../components/AuthModal';
 import { FilterModal, ProductFilters } from '../components/FilterModal';
-import { SellerProfileModal } from '../components/SellerProfileModal';
-import { EditProfileModal } from '../components/EditProfileModal';
-import { listenForTradeTaps } from '../utils/pushNotifications';
+import { useShopData } from '../context/ShopDataContext';
+import { useAppModals } from '../context/AppModalsContext';
 
 const EMPTY_FILTERS: ProductFilters = { minPrice: '', maxPrice: '', condition: '', negotiableOnly: false };
 
@@ -53,14 +43,35 @@ export function MainApp() {
   // Active Bottom Tab: 'MARKETPLACE' | 'MY_TRADES' | 'WALLET' | 'PROFILE'
   const [activeTab, setActiveTab] = useState<'MARKETPLACE' | 'MY_TRADES' | 'WALLET' | 'PROFILE'>('MARKETPLACE');
 
-  // Modals visibility
-  const [authModalVisible, setAuthModalVisible] = useState(false);
+  const {
+    favoriteProductIds,
+    favoriteProducts,
+    fetchFavorites,
+    toggleFavorite,
+    userProfileData,
+    fetchUserProfile,
+    userTrades,
+    isLoadingTrades,
+    fetchUserTrades,
+    myProducts,
+    isLoadingMyProducts,
+    fetchMyProducts,
+    productsVersion,
+  } = useShopData();
+  const {
+    openAuth,
+    openWallet,
+    openAddProduct,
+    openLocationPicker,
+    openAdmin,
+    openNotifications,
+    openEditProfile,
+    openProduct,
+    openTrade,
+  } = useAppModals();
 
   // Products & Feed State
   const [products, setProducts] = useState<Product[]>([]);
-  const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
-  const [favoriteProducts, setFavoriteProducts] = useState<Product[]>([]);
-  const [userProfileData, setUserProfileData] = useState<any>(null);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasMoreProducts, setHasMoreProducts] = useState(false);
@@ -78,67 +89,10 @@ export function MainApp() {
   const hasActiveFilters =
     !!productFilters.minPrice || !!productFilters.maxPrice || !!productFilters.condition || productFilters.negotiableOnly;
 
-  // User Trades & Chats State
-  const [userTrades, setUserTrades] = useState<TradeSession[]>([]);
-  const [isLoadingTrades, setIsLoadingTrades] = useState(false);
+  // Chats tab sub-views
   const [chatsSubTab, setChatsSubTab] = useState<'ALL_CHATS' | 'MY_PRODUCTS'>('ALL_CHATS');
   const [chatFilter, setChatFilter] = useState<'ALL' | 'BUYING' | 'SELLING'>('ALL');
-  const [myProducts, setMyProducts] = useState<Product[]>([]);
-  const [isLoadingMyProducts, setIsLoadingMyProducts] = useState(false);
-
-  // Modals visibility
-  const [locationModalVisible, setLocationModalVisible] = useState(false);
-  const [addProductModalVisible, setAddProductModalVisible] = useState(false);
-  const [walletModalVisible, setWalletModalVisible] = useState(false);
-  const [adminModalVisible, setAdminModalVisible] = useState(false);
-  const [notificationModalVisible, setNotificationModalVisible] = useState(false);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
-  const [editProfileVisible, setEditProfileVisible] = useState(false);
-  const [sellerProfileId, setSellerProfileId] = useState<string | null>(null);
-
-  // Active item & trade modals
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [activeTradeId, setActiveTradeId] = useState<string | null>(null);
-  const [reportTradeId, setReportTradeId] = useState<string | null>(null);
-
-  // Fetch Favorites
-  const fetchFavorites = async () => {
-    if (!currentUser) return;
-    try {
-      const favs = await api.getFavorites(currentUser.id);
-      setFavoriteProducts(favs);
-      setFavoriteProductIds(favs.map((f: any) => f.id));
-    } catch (err) {
-      console.error('Failed to load favorites:', err);
-    }
-  };
-
-  // Toggle Favorite
-  const handleToggleFavorite = async (productId: string) => {
-    if (!currentUser) return;
-    try {
-      const res = await api.toggleFavorite(currentUser.id, productId);
-      if (res.isFavorite) {
-        setFavoriteProductIds((prev) => [...prev, productId]);
-      } else {
-        setFavoriteProductIds((prev) => prev.filter((id) => id !== productId));
-      }
-      fetchFavorites();
-    } catch (err) {
-      console.error('Toggle favorite error:', err);
-    }
-  };
-
-  // Fetch full user profile with reviews
-  const fetchUserProfile = async () => {
-    if (!currentUser) return;
-    try {
-      const data = await api.getUserProfile(currentUser.id);
-      setUserProfileData(data);
-    } catch (err) {
-      console.error('Failed to load user profile:', err);
-    }
-  };
 
   // Fetch Products based on all active filters (paged: PRODUCTS_PAGE_SIZE per request)
   const buildProductParams = () => {
@@ -204,50 +158,9 @@ export function MainApp() {
     }
   };
 
-  // Fetch User Trades
-  const fetchUserTrades = async () => {
-    if (!currentUser) return;
-    try {
-      setIsLoadingTrades(true);
-      const data = await api.getUserTrades(currentUser.id);
-      setUserTrades(data);
-    } catch (err) {
-      console.error('Failed to fetch trades:', err);
-    } finally {
-      setIsLoadingTrades(false);
-    }
-  };
-
-  // Fetch Seller's Own Products
-  const fetchMyProducts = async () => {
-    if (!currentUser) return;
-    try {
-      setIsLoadingMyProducts(true);
-      const data = await api.getSellerProducts(currentUser.id);
-      setMyProducts(data);
-    } catch (err) {
-      console.error('Failed to fetch seller products:', err);
-    } finally {
-      setIsLoadingMyProducts(false);
-    }
-  };
-
   useEffect(() => {
     fetchProducts();
-  }, [searchQuery, selectedCategory, productTypeFilter, sortBy, productFilters, selectedRegion, selectedDistrict, selectedCity]);
-
-  useEffect(() => {
-    if (currentUser) {
-      fetchFavorites();
-      fetchUserProfile();
-    }
-  }, [currentUser]);
-
-  // Tapping a push notification opens that trade's chat (signed-in users only).
-  useEffect(() => {
-    if (!currentUser?.id) return;
-    return listenForTradeTaps((tradeId) => setActiveTradeId(tradeId));
-  }, [currentUser?.id]);
+  }, [searchQuery, selectedCategory, productTypeFilter, sortBy, productFilters, selectedRegion, selectedDistrict, selectedCity, productsVersion]);
 
   useEffect(() => {
     if (activeTab === 'MY_TRADES') {
@@ -257,22 +170,7 @@ export function MainApp() {
       fetchUserProfile();
       fetchFavorites();
     }
-  }, [activeTab, currentUser]);
-
-  const handleStartTrade = async (product: Product, agreedPrice: number) => {
-    if (!currentUser) return;
-    try {
-      const trade = await api.startTrade({
-        productId: product.id,
-        buyerId: currentUser.id,
-        agreedPrice,
-      });
-      setSelectedProduct(null);
-      setActiveTradeId(trade.id);
-    } catch (err: any) {
-      alert(`Could not start trade: ${err.message}`);
-    }
-  };
+  }, [activeTab, fetchUserTrades, fetchMyProducts, fetchUserProfile, fetchFavorites]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -280,15 +178,15 @@ export function MainApp() {
 
       {/* Top Navbar */}
       <Header
-        onOpenLocationPicker={() => setLocationModalVisible(true)}
-        onOpenWallet={() => setWalletModalVisible(true)}
-        onOpenAdmin={() => setAdminModalVisible(true)}
-        onOpenNotifications={() => setNotificationModalVisible(true)}
+        onOpenLocationPicker={() => openLocationPicker()}
+        onOpenWallet={() => openWallet()}
+        onOpenAdmin={() => openAdmin()}
+        onOpenNotifications={() => openNotifications()}
         onOpenChats={() => {
           setActiveTab('MY_TRADES');
           setChatsSubTab('ALL_CHATS');
         }}
-        onOpenAuth={() => setAuthModalVisible(true)}
+        onOpenAuth={() => openAuth()}
       />
 
       {/* Main Content Area Based on Tab */}
@@ -416,8 +314,8 @@ export function MainApp() {
                         key={item.id}
                         product={item}
                         isFavorite={favoriteProductIds.includes(item.id)}
-                        onToggleFavorite={() => handleToggleFavorite(item.id)}
-                        onPress={() => setSelectedProduct(item)}
+                        onToggleFavorite={() => toggleFavorite(item.id)}
+                        onPress={() => openProduct(item)}
                       />
                     ))}
                 </View>
@@ -431,8 +329,8 @@ export function MainApp() {
                         key={item.id}
                         product={item}
                         isFavorite={favoriteProductIds.includes(item.id)}
-                        onToggleFavorite={() => handleToggleFavorite(item.id)}
-                        onPress={() => setSelectedProduct(item)}
+                        onToggleFavorite={() => toggleFavorite(item.id)}
+                        onPress={() => openProduct(item)}
                       />
                     ))}
                 </View>
@@ -466,7 +364,7 @@ export function MainApp() {
             {chatsSubTab === 'MY_PRODUCTS' && (
               <TouchableOpacity
                 style={styles.addNewProductBtn}
-                onPress={() => setAddProductModalVisible(true)}
+                onPress={() => openAddProduct()}
                 activeOpacity={0.85}
               >
                 <Ionicons name="add" size={18} color="#FFFFFF" />
@@ -603,7 +501,7 @@ export function MainApp() {
                         return (
                           <TouchableOpacity
                             style={styles.chatListItem}
-                            onPress={() => setActiveTradeId(item.id)}
+                            onPress={() => openTrade(item.id)}
                             activeOpacity={0.85}
                           >
                             {/* Partner Avatar */}
@@ -702,7 +600,7 @@ export function MainApp() {
                   </Text>
                   <TouchableOpacity
                     style={styles.emptyActionBtn}
-                    onPress={() => setAddProductModalVisible(true)}
+                    onPress={() => openAddProduct()}
                   >
                     <Ionicons name="add-circle" size={18} color="#FFF" />
                     <Text style={styles.emptyActionBtnText}>{t.addProduct || 'E\'lon Berish'}</Text>
@@ -732,7 +630,7 @@ export function MainApp() {
                         {/* Product Header Row */}
                         <TouchableOpacity
                           style={styles.prodGroupHeader}
-                          onPress={() => setSelectedProduct(prod)}
+                          onPress={() => openProduct(prod)}
                           activeOpacity={0.88}
                         >
                           {prodImg ? (
@@ -802,7 +700,7 @@ export function MainApp() {
                                 <TouchableOpacity
                                   key={chat.id}
                                   style={[styles.buyerInquiryItem, isSafeHold && styles.buyerInquirySafeHold]}
-                                  onPress={() => setActiveTradeId(chat.id)}
+                                  onPress={() => openTrade(chat.id)}
                                   activeOpacity={0.85}
                                 >
                                   {/* Buyer Avatar */}
@@ -908,7 +806,7 @@ export function MainApp() {
           <View style={styles.walletActionRow}>
             <TouchableOpacity
               style={[styles.walletActionBtn, { backgroundColor: THEME.colors.primary }]}
-              onPress={() => setWalletModalVisible(true)}
+              onPress={() => openWallet()}
             >
               <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
               <Text style={styles.walletActionBtnText}>Hamyonni To'ldirish</Text>
@@ -916,7 +814,7 @@ export function MainApp() {
 
             <TouchableOpacity
               style={[styles.walletActionBtn, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: THEME.colors.primary }]}
-              onPress={() => setWalletModalVisible(true)}
+              onPress={() => openWallet()}
             >
               <Ionicons name="card-outline" size={18} color={THEME.colors.primary} />
               <Text style={[styles.walletActionBtnText, { color: THEME.colors.primary }]}>Kartaga Chiqarish</Text>
@@ -937,7 +835,7 @@ export function MainApp() {
           {/* Open Full Ledger Button */}
           <TouchableOpacity
             style={styles.openWalletLargeBtn}
-            onPress={() => setWalletModalVisible(true)}
+            onPress={() => openWallet()}
           >
             <Ionicons name="receipt-outline" size={22} color="#FFF" />
             <Text style={styles.openWalletLargeText}>To'liq Tranzaksiyalar Tarixi & Hisobot</Text>
@@ -967,7 +865,7 @@ export function MainApp() {
               </Text>
               <TouchableOpacity
                 style={styles.guestLoginBtn}
-                onPress={() => setAuthModalVisible(true)}
+                onPress={() => openAuth()}
               >
                 <Ionicons name="sparkles" size={18} color="#FFF" />
                 <Text style={styles.guestLoginBtnText}>Tizimga Kirish / Ro'yxatdan O'tish</Text>
@@ -1014,7 +912,7 @@ export function MainApp() {
               </View>
             </View>
 
-            <TouchableOpacity style={styles.editProfileBtn} onPress={() => setEditProfileVisible(true)}>
+            <TouchableOpacity style={styles.editProfileBtn} onPress={() => openEditProfile()}>
               <Ionicons name="create-outline" size={16} color={THEME.colors.primary} />
               <Text style={styles.editProfileBtnText}>{t.editProfile}</Text>
             </TouchableOpacity>
@@ -1036,7 +934,7 @@ export function MainApp() {
                   <TouchableOpacity
                     key={fav.id}
                     style={styles.watchlistThumbCard}
-                    onPress={() => setSelectedProduct(fav)}
+                    onPress={() => openProduct(fav)}
                   >
                     <Image source={{ uri: fav.images?.[0] }} style={styles.watchlistThumbImg} />
                     <Text style={styles.watchlistThumbTitle} numberOfLines={1}>{fav.title}</Text>
@@ -1110,7 +1008,7 @@ export function MainApp() {
 
           <TouchableOpacity
             style={styles.profileActionBtn}
-            onPress={() => setAuthModalVisible(true)}
+            onPress={() => openAuth()}
           >
             <Ionicons name="sparkles-outline" size={20} color={THEME.colors.primary} />
             <Text style={styles.profileActionText}>Yangi Akkaunt Ochish / Kirish (Google, TG, Email, Tel)</Text>
@@ -1126,7 +1024,7 @@ export function MainApp() {
 
           <TouchableOpacity
             style={styles.profileActionBtn}
-            onPress={() => setAddProductModalVisible(true)}
+            onPress={() => openAddProduct()}
           >
             <Ionicons name="add-circle-outline" size={20} color={THEME.colors.primary} />
             <Text style={styles.profileActionText}>{t.addProduct}</Text>
@@ -1156,7 +1054,7 @@ export function MainApp() {
 
           <TouchableOpacity
             style={styles.profileActionBtn}
-            onPress={() => setWalletModalVisible(true)}
+            onPress={() => openWallet()}
           >
             <Ionicons name="card-outline" size={20} color={THEME.colors.primary} />
             <Text style={styles.profileActionText}>{t.wallet}</Text>
@@ -1252,7 +1150,7 @@ export function MainApp() {
 
         <TouchableOpacity
           style={styles.centerTabItem}
-          onPress={() => setAddProductModalVisible(true)}
+          onPress={() => openAddProduct()}
           activeOpacity={0.85}
         >
           <View style={styles.centerPostPill}>
@@ -1263,7 +1161,7 @@ export function MainApp() {
 
         <TouchableOpacity
           style={styles.tabItem}
-          onPress={() => setWalletModalVisible(true)}
+          onPress={() => openWallet()}
           activeOpacity={0.8}
         >
           <Ionicons
@@ -1294,95 +1192,13 @@ export function MainApp() {
         </TouchableOpacity>
       </View>
 
-      {/* ALL OVERLAY MODALS */}
-      <LocationPickerModal
-        visible={locationModalVisible}
-        onClose={() => setLocationModalVisible(false)}
-      />
-
-      <ProductDetailModal
-        product={selectedProduct}
-        visible={Boolean(selectedProduct)}
-        onClose={() => setSelectedProduct(null)}
-        onStartTrade={handleStartTrade}
-        onOpenSellerProfile={(id) => setSellerProfileId(id)}
-        onRequireAuth={() => setAuthModalVisible(true)}
-      />
-
+      {/* Screen-local modal; app-wide modals live in AppModalsProvider */}
       <FilterModal
         visible={filterModalVisible}
         filters={productFilters}
         onApply={setProductFilters}
-        onOpenLocation={() => setLocationModalVisible(true)}
+        onOpenLocation={openLocationPicker}
         onClose={() => setFilterModalVisible(false)}
-      />
-
-      <SellerProfileModal
-        sellerId={sellerProfileId}
-        visible={Boolean(sellerProfileId)}
-        onClose={() => setSellerProfileId(null)}
-        onSelectProduct={setSelectedProduct}
-      />
-
-      <EditProfileModal
-        visible={editProfileVisible}
-        onClose={() => setEditProfileVisible(false)}
-      />
-
-      <AddProductModal
-        visible={addProductModalVisible}
-        onClose={() => setAddProductModalVisible(false)}
-        onProductCreated={() => {
-          fetchProducts();
-          fetchMyProducts();
-        }}
-      />
-
-      <ChatTradeModal
-        tradeId={activeTradeId}
-        visible={Boolean(activeTradeId)}
-        onClose={() => {
-          setActiveTradeId(null);
-          fetchUserTrades();
-          fetchMyProducts();
-        }}
-        onOpenReport={(tId) => setReportTradeId(tId)}
-      />
-
-      <ReportModal
-        tradeSessionId={reportTradeId}
-        visible={Boolean(reportTradeId)}
-        onClose={() => setReportTradeId(null)}
-        onReportFiled={() => {
-          if (activeTradeId) {
-            // refresh
-          }
-        }}
-      />
-
-      <WalletModal
-        visible={walletModalVisible}
-        onClose={() => setWalletModalVisible(false)}
-      />
-
-      <AdminDisputeModal
-        visible={adminModalVisible}
-        onClose={() => setAdminModalVisible(false)}
-      />
-
-      <NotificationModal
-        visible={notificationModalVisible}
-        onClose={() => setNotificationModalVisible(false)}
-        onSelectNotification={(linkId) => {
-          if (linkId) {
-            setActiveTradeId(linkId);
-          }
-        }}
-      />
-
-      <AuthModal
-        visible={authModalVisible}
-        onClose={() => setAuthModalVisible(false)}
       />
     </SafeAreaView>
   );

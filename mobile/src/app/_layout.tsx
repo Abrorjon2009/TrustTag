@@ -5,6 +5,8 @@ import * as WebBrowser from 'expo-web-browser';
 import { AuthProvider } from '../context/AuthContext';
 import { LocationProvider } from '../context/LocationContext';
 import { LanguageProvider } from '../locales/i18n';
+import { ShopDataProvider } from '../context/ShopDataContext';
+import { AppModalsProvider } from '../context/AppModalsContext';
 
 // Completes a pending OAuth popup/redirect (web Google sign-in) as early as possible.
 WebBrowser.maybeCompleteAuthSession();
@@ -16,7 +18,11 @@ export default function RootLayout() {
         <LocationProvider>
           <View style={styles.webDesktopBackground}>
             <View style={styles.mobilePhoneFrame}>
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+              <ShopDataProvider>
+                <AppModalsProvider>
+                  <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
+                </AppModalsProvider>
+              </ShopDataProvider>
             </View>
           </View>
         </LocationProvider>
