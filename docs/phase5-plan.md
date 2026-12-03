@@ -171,6 +171,14 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Header collapses: search sticks to the top on scroll, wordmark fades out.
 - Skeleton grid on first load; image fade-in; pull-to-refresh; stagger on first mount.
 - Favourite heart as a 48dp stroke icon over the photo corner (no filled red blobs).
+- Hand-off from 5.3:
+  - Already in place:
+    - `<ActionStrip />` is the first child of the feed ScrollView in `MarketplaceScreen`. Keep it above the search and keep it out of the sticky header.
+    - `Header` (`src/components/Header.tsx`) is the new wordmark + bell (bell badge = `unreadNotifications` from `useInbox()`), location, admin. Restyle or collapse it here rather than rewriting it.
+  - `useInbox()` gives `{unreadMessagesTotal, unreadNotifications, awaitingMe, heldTotal, refreshInbox, markTradeSeen}`. InboxContext owns the only user socket (Header has none), so don't add another.
+  - Tab bar: `TabIcon` (`src/components/TabIcon.tsx`) is reusable. Sell is a real tab whose `tabPress` calls `preventDefault()` + `openAddProduct()`. The tab label font comes from the `tabBarLabel` render function, because `tabBarLabelStyle` can't take per-state families.
+  - Emoji are still in the TradesScreen list rows (5.7 replaces them). THEME is still used in MarketplaceScreen and screenStyles, so drop it here.
+  - Editing gotcha: many files are CRLF. Do multi-line edits with a python script that uses `newline=''` and normalises line endings (inline heredocs mangled `'` once).
 - Commit: `feat(mobile): phase 5.4 home feed redesign`
 
 ### 5.5 Product detail + seller profile (`ProductDetailModal`, `SellerProfileModal`)
