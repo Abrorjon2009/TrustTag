@@ -179,6 +179,13 @@ These are assigned to sub-phases below; each must respect reduce-motion.
   - Tab bar: `TabIcon` (`src/components/TabIcon.tsx`) is reusable. Sell is a real tab whose `tabPress` calls `preventDefault()` + `openAddProduct()`. The tab label font comes from the `tabBarLabel` render function, because `tabBarLabelStyle` can't take per-state families.
   - Emoji are still in the TradesScreen list rows (5.7 replaces them). THEME is still used in MarketplaceScreen and screenStyles, so drop it here.
   - Editing gotcha: many files are CRLF. Do multi-line edits with a python script that uses `newline=''` and normalises line endings (inline heredocs mangled `'` once).
+  - Starting map (checked 2026-12-03, so no need to re-explore):
+    - `MarketplaceScreen.tsx` (~290 lines) is the only user of `SearchBar` (105), `KingKongGrid` (107) and `ProductCard` (254). It still uses `Ionicons`, `THEME`, and `styles` from `screenStyles.ts`.
+    - Order in the feed ScrollView: ActionStrip > SearchBar > KingKongGrid > type chips (ALL/PHYSICAL/ONLINE) + Filter button (opens `FilterModal`) + sort cycle button > feed heading + "see all" > a 2-column masonry split by `idx % 2` > a load-more spinner.
+    - Paging: `PRODUCTS_PAGE_SIZE` 30, `productsRequestId` drops stale responses, and `onScroll` loads more within 600px of the bottom. Keep all of this as is.
+    - `screenStyles.ts` (958 lines) is shared with the Profile, Trades and Wallet screens. Move the Home styles into the screen, but delete a key only after grepping that no other screen uses it.
+    - Category ids in `KingKongGrid` (lines 19-27) are server values: `All`, `Electronics`, `Phones & Tablets`, `Computers`, `Gaming & Digital Accounts`, `Online Only`, `Home & Appliances`, `Clothing & Accessories`, `Vehicles & Parts`. Labels are `t.cat*`. Reuse these ids in the new chip row, then delete `KingKongGrid`.
+    - Use `EmptyState` (loading or empty) from the ui barrel. Replace it with a `Skeleton` grid for the first load.
 - Commit: `feat(mobile): phase 5.4 home feed redesign`
 
 ### 5.5 Product detail + seller profile (`ProductDetailModal`, `SellerProfileModal`)
