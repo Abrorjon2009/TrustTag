@@ -1,31 +1,56 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Text, View, SafeAreaView, ScrollView, RefreshControl, TouchableOpacity, ActivityIndicator } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import Animated, {
+  FadeInDown,
+  interpolate,
+  Extrapolation,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { StatusBar } from 'expo-status-bar';
-import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
 import { Product } from '../types';
 import { api } from '../api/client';
 import { SearchBar } from '../components/SearchBar';
-import { KingKongGrid } from '../components/KingKongGrid';
 import { ProductCard } from '../components/ProductCard';
 import { FilterModal, ProductFilters } from '../components/FilterModal';
 import { Header } from '../components/Header';
 import { ActionStrip } from '../components/ActionStrip';
-import { EmptyState } from '../components/ui';
+import { Chip, EmptyState, Screen, Skeleton, Text } from '../components/ui';
+import { Icon, motion, useTheme } from '../design';
 import { useLocation } from '../context/LocationContext';
 import { useTranslation } from '../locales/i18n';
 import { useShopData } from '../context/ShopDataContext';
 import { useAppModals } from '../context/AppModalsContext';
-import { styles } from './screenStyles';
 
 const EMPTY_FILTERS: ProductFilters = { minPrice: '', maxPrice: '', condition: '', negotiableOnly: false };
 
 const PRODUCTS_PAGE_SIZE = 30;
 
+/** Height of the top bar; the feed scrolls it away and the search bar sticks in its place. */
+const HEADER_HEIGHT = 56;
+
+/** Category ids are what the API stores; labels come from i18n. */
+const CATEGORIES = [
+  { id: 'All', key: 'catAll' },
+  { id: 'Electronics', key: 'catElectronics' },
+  { id: 'Phones & Tablets', key: 'catPhones' },
+  { id: 'Computers', key: 'catLaptops' },
+  { id: 'Gaming & Digital Accounts', key: 'catGaming' },
+  { id: 'Online Only', key: 'catDigital' },
+  { id: 'Home & Appliances', key: 'catHome' },
+  { id: 'Clothing & Accessories', key: 'catFashion' },
+  { id: 'Vehicles & Parts', key: 'catMotors' },
+] as const;
+
+const SKELETON_ROWS = [0, 1, 2];
+
 export function MarketplaceScreen() {
-  const { selectedRegion, selectedDistrict, selectedCity } = useLocation();
+  const { selectedRegion, selectedDistrict, selectedCity, displayLocationName } = useLocation();
   const { t } = useTranslation();
+  const { colors, space } = useTheme();
+  const reduceMotion = motion.useReducedMotion();
   const { favoriteProductIds, toggleFavorite, productsVersion } = useShopData();
   const { openAuth, openLocationPicker, openAdmin, openNotifications, openProduct } = useAppModals();
   // Products & Feed State
@@ -37,6 +62,8 @@ export function MarketplaceScreen() {
   // Bumped on every fresh (page 0) fetch so stale responses are dropped.
   const productsRequestId = useRef(0);
   const loadingMoreRef = useRef(false);
+  // Bumped on each fresh result so the first cards replay their entrance.
+  const [feedEpoch, setFeedEpoch] = useState(0);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -78,6 +105,7 @@ export function MarketplaceScreen() {
       if (reqId !== productsRequestId.current) return;
       setProducts(data);
       setHasMoreProducts(data.length === PRODUCTS_PAGE_SIZE);
+      setFeedEpoch((e) => e + 1);
     } catch (err) {
       console.error('Failed to load products:', err);
     } finally {
@@ -117,164 +145,202 @@ export function MarketplaceScreen() {
     fetchProducts();
   }, [searchQuery, selectedCategory, productTypeFilter, sortBy, productFilters, selectedRegion, selectedDistrict, selectedCity, productsVersion]);
 
+  // The scroll handler runs on the UI thread; it reaches the latest loadMoreProducts through this ref.
+  const loadMoreLatest = useRef(loadMoreProducts);
+  loadMoreLatest.current = loadMoreProducts;
+  const onNearEnd = useCallback(() => {
+    loadMoreLatest.current();
+  }, []);
+
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+      if (e.layoutMeasurement.height + e.contentOffset.y >= e.contentSize.height - 600) {
+        scheduleOnRN(onNearEnd);
+      }
+    },
+  });
+
+  // Top bar folds away over its own height: the wordmark fades, the sticky search takes the top.
+  const headerStyle = useAnimatedStyle(() => {
+    const y = Math.max(scrollY.value, 0);
+    return {
+      height: interpolate(y, [0, HEADER_HEIGHT], [HEADER_HEIGHT, 0], Extrapolation.CLAMP),
+      opacity: interpolate(y, [0, HEADER_HEIGHT * 0.6], [1, 0], Extrapolation.CLAMP),
+    };
+  });
+
+  const shortLocation = displayLocationName
+    ? displayLocationName.split('•')[0].trim().replace(/ City| Viloyati| Viloyat/g, '')
+    : t.allUzbekistan;
+
+  const sortLabel = sortBy === 'newest' ? t.sortNewest : sortBy === 'price_asc' ? t.sortPriceAsc : t.sortPriceDesc;
+
+  const renderCard = (item: Product, index: number) => {
+    const card = (
+      <ProductCard
+        product={item}
+        isFavorite={favoriteProductIds.includes(item.id)}
+        onToggleFavorite={() => toggleFavorite(item.id)}
+        onPress={() => openProduct(item)}
+      />
+    );
+    if (reduceMotion || index >= motion.listEnter.maxItems) {
+      return <View key={item.id}>{card}</View>;
+    }
+    return (
+      <Animated.View
+        key={`${feedEpoch}-${item.id}`}
+        entering={FadeInDown.delay(index * motion.listEnter.stagger).duration(motion.duration.base)}
+      >
+        {card}
+      </Animated.View>
+    );
+  };
+
+  const renderGrid = () => {
+    if (isLoadingProducts && !isRefreshing && products.length === 0) {
+      return (
+        <View style={[styles.grid, { paddingHorizontal: space.lg, gap: space.md }]} accessibilityLabel={t.loadingProducts}>
+          {[0, 1].map((col) => (
+            <View key={col} style={[styles.column, { gap: space.xl }]}>
+              {SKELETON_ROWS.map((row) => (
+                <View key={row} style={{ gap: space.sm }}>
+                  <View style={styles.skeletonPhoto}>
+                    <Skeleton height="100%" radius={12} />
+                  </View>
+                  <Skeleton width="45%" height={16} />
+                  <Skeleton width="80%" height={12} />
+                </View>
+              ))}
+            </View>
+          ))}
+        </View>
+      );
+    }
+    if (products.length === 0) {
+      return <EmptyState icon="search" title={t.noMatchingTitle} message={t.noMatchingSub} />;
+    }
+    return (
+      <View style={[styles.grid, { paddingHorizontal: space.lg, gap: space.md }]}>
+        {[0, 1].map((col) => (
+          <View key={col} style={[styles.column, { gap: space.xl }]}>
+            {products.map((item, idx) => (idx % 2 === col ? renderCard(item, idx) : null))}
+          </View>
+        ))}
+      </View>
+    );
+  };
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <Screen edges={['top']}>
       <StatusBar style="dark" />
 
-      <Header
-        onOpenLocationPicker={() => openLocationPicker()}
-        onOpenAdmin={() => openAdmin()}
-        onOpenNotifications={() => openNotifications()}
-        onOpenAuth={() => openAuth()}
-      />
+      <Animated.View style={[styles.headerWrap, headerStyle]}>
+        <Header
+          onOpenAdmin={() => openAdmin()}
+          onOpenNotifications={() => openNotifications()}
+          onOpenAuth={() => openAuth()}
+        />
+      </Animated.View>
 
-      <View style={{ flex: 1 }}>
+      <Animated.ScrollView
+        style={styles.flex}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={onScroll}
+        stickyHeaderIndices={[1]}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => {
+              setIsRefreshing(true);
+              fetchProducts();
+            }}
+            tintColor={colors.ink}
+            colors={[colors.ink]}
+          />
+        }
+      >
+        {/* 0 — trades waiting on me (hidden when none); stays out of the sticky area */}
+        <ActionStrip />
+
+        {/* 1 — sticky search */}
+        <SearchBar value={searchQuery} onSearch={(q) => setSearchQuery(q)} onClear={() => setSearchQuery('')} />
+
+        {/* 2 — categories */}
         <ScrollView
-          style={styles.feedScroll}
-          showsVerticalScrollIndicator={false}
-          scrollEventThrottle={200}
-          onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
-            if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 600) {
-              loadMoreProducts();
-            }
-          }}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={() => {
-                setIsRefreshing(true);
-                fetchProducts();
-              }}
-              colors={[THEME.colors.primary]}
-            />
-          }
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.chipRow, { paddingHorizontal: space.lg, gap: space.sm, paddingTop: space.xs }]}
         >
-          {/* Trades waiting on me (hidden when none) */}
-          <ActionStrip />
-
-          {/* Taobao Pill Search Bar */}
-          <SearchBar
-            onSearch={(q) => setSearchQuery(q)}
-            onClear={() => setSearchQuery('')}
-          />
-
-          {/* King Kong Category Matrix (2x5 Grid) */}
-          <KingKongGrid
-            selectedCategory={selectedCategory}
-            onSelectCategory={(cat) => setSelectedCategory(cat)}
-          />
-
-          {/* Filter Chips & Sorting Toolbar */}
-          <View style={styles.filterToolbar}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-              {/* Product Type Chips */}
-              {(['ALL', 'PHYSICAL', 'ONLINE'] as const).map((type) => {
-                const isActive = productTypeFilter === type;
-                return (
-                  <TouchableOpacity
-                    key={type}
-                    style={[styles.filterChip, isActive ? styles.filterChipActive : styles.filterChipInactive]}
-                    onPress={() => setProductTypeFilter(type)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.filterChipText, isActive ? styles.filterChipTextActive : styles.filterChipTextInactive]}>
-                      {type === 'ALL' ? t.filterAll : type === 'PHYSICAL' ? t.filterPhysical : t.filterDigital}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-
-              <View style={styles.chipDivider} />
-
-              {/* Filter Action Button */}
-              <TouchableOpacity
-                style={styles.filterActionBtn}
-                onPress={() => setFilterModalVisible(true)}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name={hasActiveFilters ? 'funnel' : 'funnel-outline'}
-                  size={13}
-                  color={hasActiveFilters ? THEME.colors.primary : THEME.colors.textDark}
-                />
-                <Text style={[styles.filterActionText, hasActiveFilters && { color: THEME.colors.primary }]}>
-                  {t.filterBtn}
-                </Text>
-              </TouchableOpacity>
-
-              {/* Sort Action Button */}
-              <TouchableOpacity
-                style={styles.filterActionBtn}
-                onPress={() => {
-                  setSortBy((prev) => (prev === 'newest' ? 'price_asc' : prev === 'price_asc' ? 'price_desc' : 'newest'));
-                }}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="swap-vertical-outline" size={13} color={THEME.colors.textDark} />
-                <Text style={styles.filterActionText}>
-                  {sortBy === 'newest' ? t.sortNewest : sortBy === 'price_asc' ? t.sortPriceAsc : t.sortPriceDesc}
-                </Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-
-          {/* Product Feed Header */}
-          <View style={styles.feedHeader}>
-            <View style={styles.feedTitleRow}>
-              <Ionicons name="sparkles" size={17} color={THEME.colors.primary} />
-              <Text style={styles.feedHeading}>{t.feedHeading}</Text>
-            </View>
-            <TouchableOpacity onPress={() => { setSelectedCategory('All'); setProductTypeFilter('ALL'); }}>
-              <Text style={styles.seeAllText}>{t.seeAll}</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* 2-Column Waterfall / Masonry Grid */}
-          {isLoadingProducts && !isRefreshing ? (
-            <EmptyState loading message={t.loadingProducts} />
-          ) : products.length === 0 ? (
-            <EmptyState icon="search" title={t.noMatchingTitle} message={t.noMatchingSub} />
-          ) : (
-            <View style={styles.masonryGrid}>
-              {/* Column 1 */}
-              <View style={styles.column}>
-                {products
-                  .filter((_, idx) => idx % 2 === 0)
-                  .map((item) => (
-                    <ProductCard
-                      key={item.id}
-                      product={item}
-                      isFavorite={favoriteProductIds.includes(item.id)}
-                      onToggleFavorite={() => toggleFavorite(item.id)}
-                      onPress={() => openProduct(item)}
-                    />
-                  ))}
-              </View>
-
-              {/* Column 2 */}
-              <View style={styles.column}>
-                {products
-                  .filter((_, idx) => idx % 2 === 1)
-                  .map((item) => (
-                    <ProductCard
-                      key={item.id}
-                      product={item}
-                      isFavorite={favoriteProductIds.includes(item.id)}
-                      onToggleFavorite={() => toggleFavorite(item.id)}
-                      onPress={() => openProduct(item)}
-                    />
-                  ))}
-              </View>
-            </View>
-          )}
-
-          {isLoadingMoreProducts && (
-            <ActivityIndicator style={{ marginVertical: 16 }} color={THEME.colors.primary} />
-          )}
-
-          <View style={{ height: 90 }} />
+          {CATEGORIES.map((cat) => (
+            <Chip
+              key={cat.id}
+              label={t[cat.key]}
+              selected={selectedCategory === cat.id}
+              onPress={() => setSelectedCategory(cat.id)}
+            />
+          ))}
         </ScrollView>
-      </View>
+
+        {/* 3 — type, filters, sort */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.chipRow, { paddingHorizontal: space.lg, gap: space.sm, paddingTop: space.sm }]}
+        >
+          {(['ALL', 'PHYSICAL', 'ONLINE'] as const).map((kind) => (
+            <Chip
+              key={kind}
+              label={kind === 'ALL' ? t.filterAll : kind === 'PHYSICAL' ? t.filterPhysical : t.filterDigital}
+              selected={productTypeFilter === kind}
+              onPress={() => setProductTypeFilter(kind)}
+            />
+          ))}
+          <View style={[styles.divider, { backgroundColor: colors.line }]} />
+          <Chip
+            icon="filter"
+            label={t.filterBtn}
+            selected={hasActiveFilters}
+            onPress={() => setFilterModalVisible(true)}
+          />
+          <Chip
+            icon="chevron-down"
+            label={sortLabel}
+            selected={sortBy !== 'newest'}
+            onPress={() =>
+              setSortBy((prev) => (prev === 'newest' ? 'price_asc' : prev === 'price_asc' ? 'price_desc' : 'newest'))
+            }
+          />
+        </ScrollView>
+
+        {/* 4 — "New in <city>" with the city as a link to the location picker */}
+        <View style={[styles.headingRow, { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm }]}>
+          <Text variant="heading" style={styles.flexShrink} numberOfLines={1}>
+            {t.feedNew}
+          </Text>
+          <Pressable
+            onPress={() => openLocationPicker()}
+            accessibilityRole="button"
+            accessibilityLabel={`${t.hdrLocation}: ${shortLocation}`}
+            style={[styles.cityLink, { gap: space.xs }]}
+          >
+            <Text variant="label" numberOfLines={1} style={styles.cityText}>
+              {shortLocation}
+            </Text>
+            <Icon name="chevron-down" size={16} color={colors.ink} />
+          </Pressable>
+        </View>
+
+        {/* 5 — the feed */}
+        {renderGrid()}
+
+        {isLoadingMoreProducts && <ActivityIndicator style={{ marginVertical: space.lg }} color={colors.ink} />}
+
+        <View style={{ height: 90 }} />
+      </Animated.ScrollView>
 
       <FilterModal
         visible={filterModalVisible}
@@ -283,6 +349,20 @@ export function MarketplaceScreen() {
         onOpenLocation={openLocationPicker}
         onClose={() => setFilterModalVisible(false)}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  flexShrink: { flexShrink: 1 },
+  headerWrap: { overflow: 'hidden' },
+  chipRow: { alignItems: 'center' },
+  divider: { width: 1, height: 24, marginHorizontal: 4 },
+  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  cityLink: { minHeight: 48, flexDirection: 'row', alignItems: 'center', flexShrink: 0, maxWidth: '50%' },
+  cityText: { textDecorationLine: 'underline', flexShrink: 1 },
+  grid: { flexDirection: 'row', alignItems: 'flex-start' },
+  column: { flex: 1 },
+  skeletonPhoto: { width: '100%', aspectRatio: 1 },
+});

@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { View, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
+import { Icon, useTheme } from '../design';
+import { IconButton } from './ui';
 import { useTranslation } from '../locales/i18n';
 
 interface SearchBarProps {
@@ -10,7 +10,9 @@ interface SearchBarProps {
   onClear: () => void;
 }
 
+/** 48px pill search field: icon, input, clear button. Submits on the keyboard's search key. */
 export const SearchBar: React.FC<SearchBarProps> = ({ value = '', onSearch, onClear }) => {
+  const { colors, type, space, radii } = useTheme();
   const { t } = useTranslation();
   const [query, setQuery] = useState(value);
 
@@ -18,88 +20,48 @@ export const SearchBar: React.FC<SearchBarProps> = ({ value = '', onSearch, onCl
     setQuery(value);
   }, [value]);
 
-  const handleSearchSubmit = () => {
-    onSearch(query.trim());
-  };
-
   const handleClear = () => {
     setQuery('');
     onClear();
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.capsule}>
-        <Ionicons name="search-outline" size={20} color={THEME.colors.textSecondary} style={styles.searchIcon} />
+    <View style={{ backgroundColor: colors.paper, paddingHorizontal: space.lg, paddingVertical: space.sm }}>
+      <View
+        style={[
+          styles.field,
+          {
+            borderRadius: radii.pill,
+            backgroundColor: colors.surface,
+            borderColor: colors.lineStrong,
+            paddingLeft: space.lg,
+            gap: space.sm,
+          },
+        ]}
+      >
+        <Icon name="search" size={20} color={colors.muted} />
         <TextInput
-          style={styles.input}
+          style={[type.body, styles.input, { color: colors.ink }]}
           placeholder={t.searchPlaceholder}
-          placeholderTextColor={THEME.colors.textMuted}
+          placeholderTextColor={colors.muted}
           value={query}
           onChangeText={setQuery}
-          onSubmitEditing={handleSearchSubmit}
+          onSubmitEditing={() => onSearch(query.trim())}
           returnKeyType="search"
+          accessibilityLabel={t.searchPlaceholder}
         />
-        {query.length > 0 && (
-          <TouchableOpacity onPress={handleClear} style={styles.clearBtn}>
-            <Ionicons name="close-circle" size={18} color={THEME.colors.textMuted} />
-          </TouchableOpacity>
+        {query.length > 0 ? (
+          <IconButton icon="close" accessibilityLabel={t.searchClear} onPress={handleClear} iconSize={18} />
+        ) : (
+          <View style={styles.trailingSpacer} />
         )}
-        <TouchableOpacity
-          style={styles.searchButton}
-          onPress={handleSearchSubmit}
-          activeOpacity={0.85}
-        >
-          <Ionicons name="search" size={18} color="#FFFFFF" />
-        </TouchableOpacity>
       </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: THEME.colors.background,
-  },
-  capsule: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 48,
-    borderRadius: THEME.borderRadius.pill,
-    borderWidth: 1,
-    borderColor: THEME.colors.borderSubtle,
-    backgroundColor: '#FFFFFF',
-    paddingLeft: 14,
-    paddingRight: 5,
-    ...THEME.shadows.card,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  input: {
-    flex: 1,
-    height: '100%',
-    fontSize: 14,
-    fontWeight: '400',
-    color: THEME.colors.textDark,
-  },
-  clearBtn: {
-    padding: 6,
-    marginRight: 2,
-  },
-  searchButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: THEME.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: THEME.colors.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 3,
-  },
+  field: { height: 48, flexDirection: 'row', alignItems: 'center', borderWidth: 1, overflow: 'hidden' },
+  input: { flex: 1, height: '100%', paddingVertical: 0 },
+  trailingSpacer: { width: 12 },
 });

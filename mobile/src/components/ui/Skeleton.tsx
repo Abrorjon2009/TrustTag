@@ -11,7 +11,7 @@ import { motion, useTheme } from '../../design';
 
 export interface SkeletonProps {
   width?: DimensionValue;
-  height?: number;
+  height?: DimensionValue;
   /** Corner radius; pass height / 2 for a circle. */
   radius?: number;
   style?: StyleProp<ViewStyle>;
