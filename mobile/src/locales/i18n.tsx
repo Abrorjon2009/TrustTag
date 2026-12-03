@@ -220,6 +220,9 @@ export const TRANSLATIONS = {
     epEmailHint: "Email faqat tasdiqlash orqali o'zgartiriladi",
     epCancel: "Bekor qilish",
     epSave: "Saqlash",
+    uiCurrency: "soʻm",
+    uiClose: "Yopish",
+    uiLoading: "Yuklanmoqda",
   },
   ru: {
     appName: 'TrustTag',
@@ -436,6 +439,9 @@ export const TRANSLATIONS = {
     epEmailHint: "Email меняется только через подтверждение",
     epCancel: "Отмена",
     epSave: "Сохранить",
+    uiCurrency: "сум",
+    uiClose: "Закрыть",
+    uiLoading: "Загрузка",
   },
   en: {
     appName: 'TrustTag',
@@ -652,6 +658,9 @@ export const TRANSLATIONS = {
     epEmailHint: "Email can only be changed through verification",
     epCancel: "Cancel",
     epSave: "Save",
+    uiCurrency: "soʻm",
+    uiClose: "Close",
+    uiLoading: "Loading",
   },
 };
 

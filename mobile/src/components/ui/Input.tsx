@@ -1,35 +1,61 @@
 import React, { forwardRef, useState } from 'react';
-import { StyleProp, StyleSheet, Text, TextInput, TextInputInstance, TextInputProps, View, ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../../theme';
+import {
+  StyleProp,
+  StyleSheet,
+  TextInput,
+  TextInputProps,
+  View,
+  ViewStyle,
+} from 'react-native';
+import { Icon, IconName, useTheme } from '../../design';
+import { Text } from './Text';
 
-interface InputProps extends TextInputProps {
+export interface InputProps extends TextInputProps {
   label?: string;
-  /** Shown under the field in red; also turns the border red. */
   error?: string | null;
   hint?: string;
-  icon?: keyof typeof Ionicons.glyphMap;
+  icon?: IconName;
+  /** Node at the right edge, e.g. an IconButton to show a password. */
+  trailing?: React.ReactNode;
   containerStyle?: StyleProp<ViewStyle>;
 }
 
-const { colors, spacing, borderRadius, typography } = THEME;
-
-export const Input = forwardRef<TextInputInstance, InputProps>(function Input(
-  { label, error, hint, icon, containerStyle, style, onFocus, onBlur, ...rest },
+/** 48dp field: lineStrong border, ink on focus, danger with a message on error. */
+export const Input = forwardRef<React.ComponentRef<typeof TextInput>, InputProps>(function Input(
+  { label, error, hint, icon, trailing, containerStyle, style, onFocus, onBlur, editable = true, ...rest },
   ref,
 ) {
+  const { colors, fonts, radii, space } = useTheme();
   const [focused, setFocused] = useState(false);
-  const borderColor = error ? colors.alertRed : focused ? colors.primary : colors.borderSubtle;
+  const borderColor = error ? colors.danger : focused ? colors.ink : colors.lineStrong;
 
   return (
-    <View style={[styles.container, containerStyle]}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
-      <View style={[styles.field, { borderColor }]}>
-        {icon ? <Ionicons name={icon} size={18} color={colors.textMuted} /> : null}
+    <View style={[{ gap: space.xs }, containerStyle]}>
+      {label ? (
+        <Text variant="label" tone="muted">
+          {label}
+        </Text>
+      ) : null}
+      <View
+        style={[
+          styles.field,
+          {
+            borderColor,
+            borderRadius: radii.md,
+            backgroundColor: colors.surface,
+            paddingHorizontal: space.md,
+            gap: space.sm,
+            opacity: editable ? 1 : 0.6,
+          },
+        ]}
+      >
+        {icon ? <Icon name={icon} size={20} color={colors.muted} /> : null}
         <TextInput
           ref={ref}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, style]}
+          editable={editable}
+          placeholderTextColor={colors.muted}
+          selectionColor={colors.plum}
+          accessibilityLabel={rest.accessibilityLabel ?? label}
           onFocus={(e) => {
             setFocused(true);
             onFocus?.(e);
@@ -38,36 +64,31 @@ export const Input = forwardRef<TextInputInstance, InputProps>(function Input(
             setFocused(false);
             onBlur?.(e);
           }}
+          style={[
+            styles.input,
+            { color: colors.ink, fontFamily: fonts.body, fontSize: 16 },
+            // Remove the browser focus ring; the border shows focus instead.
+            { outlineStyle: 'none' } as object,
+            style,
+          ]}
           {...rest}
         />
+        {trailing}
       </View>
       {error ? (
-        <Text style={styles.error}>{error}</Text>
+        <Text variant="small" tone="danger" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
       ) : hint ? (
-        <Text style={styles.hint}>{hint}</Text>
+        <Text variant="small" tone="muted">
+          {hint}
+        </Text>
       ) : null}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  container: { gap: spacing.xs + 2 },
-  label: { ...typography.label, color: colors.textPrimary },
-  field: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderRadius: borderRadius.md,
-    paddingHorizontal: spacing.md,
-  },
-  input: {
-    flex: 1,
-    paddingVertical: spacing.md - 1,
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  error: { ...typography.caption, color: colors.alertRed },
-  hint: { ...typography.caption, color: colors.textSecondary },
+  field: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderWidth: 1 },
+  input: { flex: 1, minHeight: 46, paddingVertical: 0 },
 });

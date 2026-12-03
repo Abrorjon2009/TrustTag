@@ -1,49 +1,55 @@
-import React from 'react';
-import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../../theme';
+import React, { useEffect, useRef } from 'react';
+import { StyleProp, StyleSheet, Text as RNText, ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
+import { fonts, motion, useTheme } from '../../design';
 
-export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'vip';
-
-interface BadgeProps {
-  label: string;
-  tone?: BadgeTone;
-  icon?: keyof typeof Ionicons.glyphMap;
+export interface BadgeProps {
+  /** Unread count. 0 or undefined hides the badge (unless `dot`). */
+  count?: number;
+  /** A plain dot with no number. */
+  dot?: boolean;
+  /** Counts above this show as "max+". */
+  max?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-const { colors, spacing, borderRadius, typography } = THEME;
+/** Danger-filled unread badge. Pops 1 → 1.15 → 1 when the count goes up; nothing when it goes down. */
+export function Badge({ count = 0, dot = false, max = 99, style }: BadgeProps) {
+  const { colors } = useTheme();
+  const reduced = motion.useReducedMotion();
+  const scale = useSharedValue(1);
+  const prev = useRef(count);
 
-const TONES: Record<BadgeTone, { bg: string; fg: string }> = {
-  neutral: { bg: colors.borderSubtle, fg: colors.textSecondary },
-  info: { bg: colors.stage3BlueBg, fg: colors.stage3Blue },
-  success: { bg: colors.safeGreenLight, fg: colors.safeGreenDark },
-  warning: { bg: colors.stage3YellowBg, fg: colors.stage3Yellow },
-  danger: { bg: colors.stage4RedBg, fg: colors.stage4Red },
-  vip: { bg: colors.vipGoldLight, fg: colors.vipGold },
-};
+  useEffect(() => {
+    if (count > prev.current && !reduced) {
+      scale.value = withSequence(
+        withTiming(1.15, { duration: motion.duration.fast, easing: motion.easing }),
+        withTiming(1, { duration: motion.duration.fast, easing: motion.easing }),
+      );
+    }
+    prev.current = count;
+  }, [count, reduced, scale]);
 
-export function Badge({ label, tone = 'neutral', icon, style }: BadgeProps) {
-  const t = TONES[tone];
+  const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+
+  if (!dot && count <= 0) return null;
+
+  if (dot) {
+    return <Animated.View style={[styles.dot, { backgroundColor: colors.danger }, animatedStyle, style]} />;
+  }
+
   return (
-    <View style={[styles.badge, { backgroundColor: t.bg }, style]}>
-      {icon ? <Ionicons name={icon} size={12} color={t.fg} /> : null}
-      <Text style={[styles.text, { color: t.fg }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </View>
+    <Animated.View
+      style={[styles.pill, { backgroundColor: colors.danger }, animatedStyle, style]}
+      accessibilityLabel={String(count)}
+    >
+      <RNText style={styles.text}>{count > max ? `${max}+` : count}</RNText>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xxs + 1,
-    borderRadius: borderRadius.pill,
-  },
-  text: { ...typography.small, fontWeight: '700' },
+  pill: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  text: { color: '#FFFFFF', fontFamily: fonts.bodyBold, fontSize: 11, lineHeight: 14, fontVariant: ['tabular-nums'] },
 });

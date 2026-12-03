@@ -154,11 +154,11 @@ export function TradesScreen() {
                 if (filteredTrades.length === 0) {
                   return (
                     <EmptyState
-                      icon="chatbubbles-outline"
+                      icon="chat"
                       title={t.noChatsYet}
                       message={t.noChatsSub}
                       actionLabel={t.goToMarket}
-                      actionIcon="storefront-outline"
+                      actionIcon="store"
                       onAction={() => router.navigate('/')}
                     />
                   );
@@ -278,11 +278,11 @@ export function TradesScreen() {
               <EmptyState loading />
             ) : myProducts.length === 0 ? (
               <EmptyState
-                icon="cube-outline"
+                icon="package"
                 title={t.noProductsListed}
                 message={t.noProductsSub}
                 actionLabel={t.addProduct}
-                actionIcon="add-circle"
+                actionIcon="plus"
                 onAction={openAddProduct}
               />
             ) : (

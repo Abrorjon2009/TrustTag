@@ -32,3 +32,14 @@ export function formatUzbekDate(dateString: string | Date | undefined | null): s
   });
 }
 
+
+/** Narrow no-break space (U+202F): groups digits without letting a line break split the number. */
+const THIN_SPACE = ' ';
+
+/** Groups an amount with thin spaces, e.g. 1 250 000 (no currency unit; Money renders that). */
+export function formatUzs(amount: number | undefined | null): string {
+  if (amount === undefined || amount === null || !Number.isFinite(amount)) return '0';
+  const rounded = Math.round(amount);
+  const sign = rounded < 0 ? '-' : '';
+  return sign + Math.abs(rounded).toString().replace(/\B(?=(\d{3})+(?!\d))/g, THIN_SPACE);
+}

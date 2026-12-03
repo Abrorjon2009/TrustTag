@@ -14,6 +14,7 @@ import { LocationProvider } from '../context/LocationContext';
 import { LanguageProvider } from '../locales/i18n';
 import { ShopDataProvider } from '../context/ShopDataContext';
 import { AppModalsProvider } from '../context/AppModalsContext';
+import { ToastProvider } from '../components/ui';
 
 // Completes a pending OAuth popup/redirect (web Google sign-in) as early as possible.
 WebBrowser.maybeCompleteAuthSession();
@@ -59,6 +60,7 @@ export default function RootLayout() {
             <View style={styles.webDesktopBackground}>
               <View style={styles.mobilePhoneFrame}>
                 <ShopDataProvider>
+                  <ToastProvider>
                   <AppModalsProvider>
                     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
                       <Stack.Screen name="(tabs)" />
@@ -67,8 +69,10 @@ export default function RootLayout() {
                       <Stack.Screen name="product/[id]" options={overlayRoute} />
                       <Stack.Screen name="seller/[id]" options={overlayRoute} />
                       <Stack.Screen name="trade/[id]" options={overlayRoute} />
+                      <Stack.Screen name="dev-ui" />
                     </Stack>
                   </AppModalsProvider>
+                  </ToastProvider>
                 </ShopDataProvider>
               </View>
             </View>

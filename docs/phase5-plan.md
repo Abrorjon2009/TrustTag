@@ -21,7 +21,7 @@ Checks for every sub-phase:
 | # | Sub-phase | Done |
 |---|---|---|
 | 5.1 | Foundation: deps, fonts, tokens, motion | ✅ |
-| 5.2 | Primitives | ☐ |
+| 5.2 | Primitives | ✅ |
 | 5.3 | Navigation + InboxContext (badges, action strip) | ☐ |
 | 5.4 | Home feed | ☐ |
 | 5.5 | Product detail + seller profile | ☐ |

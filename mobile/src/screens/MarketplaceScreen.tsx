@@ -231,7 +231,7 @@ export function MarketplaceScreen() {
           {isLoadingProducts && !isRefreshing ? (
             <EmptyState loading message={t.loadingProducts} />
           ) : products.length === 0 ? (
-            <EmptyState icon="search-outline" title={t.noMatchingTitle} message={t.noMatchingSub} />
+            <EmptyState icon="search" title={t.noMatchingTitle} message={t.noMatchingSub} />
           ) : (
             <View style={styles.masonryGrid}>
               {/* Column 1 */}

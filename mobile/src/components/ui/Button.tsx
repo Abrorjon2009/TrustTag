@@ -1,48 +1,35 @@
 import React from 'react';
-import {
-  ActivityIndicator,
-  StyleProp,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  ViewStyle,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../../theme';
+import { ActivityIndicator, Pressable, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { Icon, IconName, useTheme } from '../../design';
+import { Text } from './Text';
+import { usePress } from './usePress';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
-export type ButtonSize = 'sm' | 'md' | 'lg';
+/**
+ * primary = saffron (at most one per screen), secondary = ink, quiet = text on
+ * transparent, danger = a text-only danger link for destructive actions.
+ */
+export type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'danger';
+export type ButtonSize = 'md' | 'sm';
 
-interface ButtonProps {
-  title: string;
+export interface ButtonProps {
+  label: string;
   onPress?: () => void;
   variant?: ButtonVariant;
   size?: ButtonSize;
-  icon?: keyof typeof Ionicons.glyphMap;
+  icon?: IconName;
   loading?: boolean;
   disabled?: boolean;
   fullWidth?: boolean;
   style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
   testID?: string;
 }
 
-const { colors, spacing, borderRadius } = THEME;
-
-const VARIANTS: Record<ButtonVariant, { bg: string; fg: string; border: string }> = {
-  primary: { bg: colors.primary, fg: colors.white, border: colors.primary },
-  secondary: { bg: colors.primaryTint, fg: colors.primary, border: colors.primaryTint },
-  ghost: { bg: 'transparent', fg: colors.textPrimary, border: colors.borderSubtle },
-  danger: { bg: colors.alertRed, fg: colors.white, border: colors.alertRed },
-};
-
-const SIZES: Record<ButtonSize, { padV: number; padH: number; font: number; icon: number }> = {
-  sm: { padV: spacing.xs + 2, padH: spacing.md, font: 12, icon: 14 },
-  md: { padV: spacing.sm + 2, padH: spacing.lg + 2, font: 13, icon: 16 },
-  lg: { padV: spacing.md + 2, padH: spacing.xl, font: 15, icon: 18 },
-};
+const HEIGHT: Record<ButtonSize, number> = { md: 48, sm: 40 };
 
 export function Button({
-  title,
+  label,
   onPress,
   variant = 'primary',
   size = 'md',
@@ -51,55 +38,68 @@ export function Button({
   disabled = false,
   fullWidth = false,
   style,
+  accessibilityLabel,
   testID,
 }: ButtonProps) {
-  const v = VARIANTS[variant];
-  const s = SIZES[size];
+  const { colors, radii, space } = useTheme();
   const inactive = disabled || loading;
+  const press = usePress({ disabled: inactive });
+
+  const palette = {
+    primary: { bg: colors.saffron, fg: colors.onSaffron },
+    secondary: { bg: colors.ink, fg: colors.onInk },
+    quiet: { bg: 'transparent', fg: colors.ink },
+    danger: { bg: 'transparent', fg: colors.danger },
+  }[variant];
+
+  // sm buttons are 40dp tall but keep a 48dp touch target.
+  const hitSlop = size === 'sm' ? 4 : undefined;
+  const textVariant = size === 'sm' ? 'label' : 'bodyStrong';
 
   return (
-    <TouchableOpacity
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: inactive, busy: loading }}
-      activeOpacity={0.8}
-      disabled={inactive}
-      onPress={onPress}
-      style={[
-        styles.base,
-        {
-          backgroundColor: v.bg,
-          borderColor: v.border,
-          paddingVertical: s.padV,
-          paddingHorizontal: s.padH,
-        },
-        fullWidth && styles.fullWidth,
-        inactive && styles.inactive,
-        style,
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator size="small" color={v.fg} />
-      ) : (
-        icon && <Ionicons name={icon} size={s.icon} color={v.fg} />
-      )}
-      <Text style={[styles.text, { color: v.fg, fontSize: s.font }]} numberOfLines={1}>
-        {title}
-      </Text>
-    </TouchableOpacity>
+    <Animated.View style={[fullWidth ? styles.full : styles.auto, press.animatedStyle, style]}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={press.onPressIn}
+        onPressOut={press.onPressOut}
+        disabled={inactive}
+        hitSlop={hitSlop}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityState={{ disabled: inactive, busy: loading }}
+        testID={testID}
+        style={[
+          styles.base,
+          {
+            height: HEIGHT[size],
+            paddingHorizontal: variant === 'danger' || variant === 'quiet' ? space.md : space.xl,
+            borderRadius: radii.md,
+            backgroundColor: palette.bg,
+            opacity: disabled && !loading ? 0.45 : 1,
+          },
+        ]}
+      >
+        {/* While loading, the label stays in place (invisible) so the width never jumps. */}
+        <View style={[styles.content, { gap: space.sm, opacity: loading ? 0 : 1 }]}>
+          {icon ? <Icon name={icon} size={size === 'sm' ? 18 : 20} color={palette.fg} /> : null}
+          <Text variant={textVariant} style={{ color: palette.fg }} numberOfLines={1}>
+            {label}
+          </Text>
+        </View>
+        {loading ? (
+          <View style={styles.spinner} pointerEvents="none">
+            <ActivityIndicator size="small" color={palette.fg} />
+          </View>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  base: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm - 2,
-    borderRadius: borderRadius.pill,
-    borderWidth: 1,
-  },
-  fullWidth: { alignSelf: 'stretch' },
-  inactive: { opacity: 0.55 },
-  text: { fontWeight: '700' },
+  auto: { alignSelf: 'flex-start' },
+  full: { alignSelf: 'stretch' },
+  base: { alignItems: 'center', justifyContent: 'center' },
+  content: { flexDirection: 'row', alignItems: 'center' },
+  spinner: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
 });

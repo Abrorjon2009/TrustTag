@@ -1,65 +1,66 @@
 import React from 'react';
-import { ActivityIndicator, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../../theme';
+import { ActivityIndicator, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { Icon, IconName, useTheme } from '../../design';
+import { useTranslation } from '../../locales/i18n';
 import { Button } from './Button';
+import { Text } from './Text';
 
 interface EmptyStateProps {
-  /** Omit with `loading` to show a spinner instead of an icon. */
-  icon?: keyof typeof Ionicons.glyphMap;
+  /** Shows a spinner instead of the message. */
+  loading?: boolean;
+  icon?: IconName;
   title?: string;
   message?: string;
   actionLabel?: string;
-  actionIcon?: keyof typeof Ionicons.glyphMap;
+  actionIcon?: IconName;
   onAction?: () => void;
-  loading?: boolean;
-  /** Tints the icon red, for error states. */
-  error?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-const { colors, spacing, typography } = THEME;
+/** One line of text and at most one action. No illustrations. */
+export function EmptyState({ loading, icon, title, message, actionLabel, actionIcon, onAction, style }: EmptyStateProps) {
+  const { colors, space } = useTheme();
+  const { t } = useTranslation();
 
-export function EmptyState({
-  icon,
-  title,
-  message,
-  actionLabel,
-  actionIcon,
-  onAction,
-  loading = false,
-  error = false,
-  style,
-}: EmptyStateProps) {
+  if (loading) {
+    return (
+      <View style={[styles.root, { padding: space.xxxl, gap: space.md }, style]}>
+        <ActivityIndicator color={colors.ink} accessibilityLabel={t.uiLoading} />
+        {message ? (
+          <Text variant="small" tone="muted" align="center">
+            {message}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
   return (
-    <View style={[styles.container, style]}>
-      {loading ? (
-        <ActivityIndicator size="large" color={colors.primary} />
-      ) : icon ? (
-        <Ionicons name={icon} size={54} color={error ? colors.alertRed : colors.textMuted} />
+    <View style={[styles.root, { padding: space.xxxl, gap: space.sm }, style]}>
+      {icon ? <Icon name={icon} size={28} color={colors.muted} /> : null}
+      {title ? (
+        <Text variant="heading" align="center">
+          {title}
+        </Text>
       ) : null}
-      {title ? <Text style={styles.title}>{title}</Text> : null}
-      {message ? <Text style={styles.message}>{message}</Text> : null}
+      {message ? (
+        <Text variant="body" tone="muted" align="center">
+          {message}
+        </Text>
+      ) : null}
       {actionLabel && onAction ? (
-        <Button title={actionLabel} icon={actionIcon} onPress={onAction} style={styles.action} />
+        <Button
+          label={actionLabel}
+          icon={actionIcon}
+          variant="secondary"
+          onPress={onAction}
+          style={{ marginTop: space.md }}
+        />
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl + spacing.lg,
-    gap: spacing.sm + 2,
-  },
-  title: { ...typography.heading2, fontWeight: '800', color: colors.textPrimary, textAlign: 'center' },
-  message: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  action: { marginTop: spacing.md },
+  root: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });
