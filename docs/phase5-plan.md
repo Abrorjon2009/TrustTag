@@ -152,6 +152,18 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - TradesScreen: remove emoji from the filter chips (🛒 📦) now, full redesign in 5.7.
 - Profil: put "Mening e'lonlarim · N" first.
 - Check push-tap and deep links open trades and clear their unread count.
+- Hand-off from 5.2:
+  - Import primitives from the `src/components/ui` barrel: `Text`, `Button`, `IconButton`, `Badge` (count with a "9+" cap, or dot), `Money` (`sign` is a string prefix such as `"+ "`, not a boolean), `Chip`, `Avatar`, `ListRow`, `Skeleton`, `Sheet`, `useToast`, `Input`, `EmptyState`, `Divider`, `Screen`.
+  - `/dev-ui` is a gallery of every primitive. It is on in `__DEV__` and on web, so it shows on Vercel. Add any new component (ActionStrip, tab badges) there for visual checks.
+  - Current state:
+    - `Header.tsx` opens its own `socket.io-client` socket (lines ~41-59: `getNotifications` seed, `join_user`, `notification`). Move this into InboxContext.
+    - `ChatTradeModal` has the only other socket; leave it until 5.6.
+    - The push-tap listener is in `AppModalsContext.tsx` (~line 89: `listenForTradeTaps(openTrade)`). Hook `markTradeSeen` into `openTrade` so it covers tab taps, push taps and `trade/[id]` deep links.
+    - Providers in `src/app/_layout.tsx` nest as Auth > ShopData > AppModals. Put InboxProvider between ShopData and AppModals, because AppModals needs `markTradeSeen`.
+  - Gotchas:
+    - RN 0.88 has no `StyleSheet.absoluteFillObject`; use `absoluteFill`.
+    - RNGH v3 uses hooks (`usePanGesture` + `<GestureDetector gesture>`), and its callbacks are worklets. Get back to JS with `scheduleOnRN` from `react-native-worklets`.
+    - forwardRef to TextInput needs `React.ComponentRef<typeof TextInput>`.
 - Commit: `feat(mobile): phase 5.3 inbox context, badges, action strip`
 
 ### 5.4 Home feed (`MarketplaceScreen`, `ProductCard`, `SearchBar`, `KingKongGrid`, `FilterModal` trigger)
