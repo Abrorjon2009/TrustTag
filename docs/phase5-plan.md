@@ -1,0 +1,218 @@
+# Phase 5: full visual redesign
+
+Branch: `phase-5-redesign` (from `main`). One sub-phase per session; each ends with a commit and a tick in the status table below.
+Approved design board: https://claude.ai/artifact/6UwfC4tbwNYNVxwfsU89jg (Palette, Type, Home feed, Trade light, Trade dark).
+Scope: `mobile/` only. **No server changes, no schema changes, no money logic changes.** Behaviour stays identical; only how it looks, moves and is reached changes.
+
+## How to resume (read this first in a fresh session)
+1. `git checkout phase-5-redesign && git log --oneline -8`.
+2. Find the first unticked row in **Status**, read only that section of this file.
+3. Obey CLAUDE.md context hygiene: grep first, read big files (AuthModal, i18n.tsx, ChatTradeModal, AddProductModal, screenStyles.ts) in ≤150-line chunks.
+4. Finish → run the checks → commit → tick the row (same commit) → stop and tell the user what to look at.
+
+Checks for every sub-phase:
+- `cd mobile && npx tsc --noEmit 2>&1 | head -40` (must be clean)
+- `cd mobile && npx expo export -p web 2>&1 | tail -5` (must build; delete `dist/` after)
+- After any install: `cd mobile && npx expo-doctor 2>&1 | tail -15`
+- New strings go into all three of uz/ru/en in `src/locales/i18n.tsx` (uz uses U+02BB in oʻ/gʻ).
+
+## Status
+| # | Sub-phase | Done |
+|---|---|---|
+| 5.1 | Foundation: deps, fonts, tokens, motion | ☐ |
+| 5.2 | Primitives | ☐ |
+| 5.3 | Navigation + InboxContext (badges, action strip) | ☐ |
+| 5.4 | Home feed | ☐ |
+| 5.5 | Product detail + seller profile | ☐ |
+| 5.6 | Trade room (plum panel + chat) | ☐ |
+| 5.7 | Savdolarim inbox | ☐ |
+| 5.8 | Wallet ("the vault") | ☐ |
+| 5.9 | Sell flow | ☐ |
+| 5.10 | Profile + my listings | ☐ |
+| 5.11 | Notifications | ☐ |
+| 5.12 | Remaining modals | ☐ |
+| 5.13 | Payment + Auth | ☐ |
+| 5.14 | Dark mode, a11y, perf, cleanup | ☐ |
+
+---
+
+## Design system (the contract every sub-phase follows)
+
+### Colour tokens
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| paper | #F4F2EE | #141113 | page background |
+| surface | #FFFFFF | #1E1A1D | inputs, sheets, rows, tab bar |
+| line | #E2DDD6 | #3A3338 | 1px dividers/borders (no shadows) |
+| lineStrong | #D6D0C8 | #4A4247 | chip + input border |
+| ink | #1C1917 | #F3EFEA | text, selected chip, send button |
+| muted | #5E5852 | #A89F98 | secondary text only |
+| plum | #3B1E3F | #5A3460 | **only** where money is held (escrow panel, held balance) |
+| plumSoft | #DCC9DE | #DCC9DE | text on plum |
+| plumTrack | #8E7591 | #8E7591 | unfilled progress on plum |
+| saffron | #F2B33D | #F2B33D | **one** primary action per screen, ink text #1C1914 |
+| success | #1E7A46 | #4CC07F | completed |
+| danger | #B3261E | #F07A6E | disputes, errors, unread badge |
+| bubbleOut | #E9E4DC | #2C2629 | my chat bubble |
+
+### Type
+- **Piazzolla** (display): wordmark 24/700, screen titles 28/34/700, money amounts 40/44/600 with unit 22/400.
+- **Golos Text** (everything else): body 16/24, price 17/22/700, small 13/18, label 14/500, tab 11/500. Weights 400/500/600/700 only. Numbers use `fontVariant: ['tabular-nums']`; soʻm amounts use thin-space grouping (`formatUzs`).
+
+### Rules
+- One saffron button per screen; its label says what happens ("Pulni oʻtkazish", never "Davom etish").
+- Touch targets ≥ 48dp. Contrast ≥ 4.5:1.
+- One icon set: stroke icons, 1.8 stroke, 24px (decided in 5.1).
+- Photos lead listings; the price is the boldest text on a card.
+- Never: gradients, glass/blur, emoji as icons, cards inside cards, coloured side stripes, numbered 01/02/03 steps, blue-purple colours, drop shadows for depth, centred-everything layouts, real-brand imitation.
+
+### Motion (smooth, never showy)
+- Library: `react-native-reanimated` (+ `react-native-gesture-handler`). Animate only `transform` and `opacity`.
+- Durations: `fast 120ms` (press), `base 220ms` (enter/exit, tab changes), `slow 360ms` (panels, count-ups). Easing: `Easing.out(Easing.cubic)`; springs `{ damping: 18, stiffness: 220 }` for sheets.
+- Press feedback: scale to 0.97 + light haptic (`expo-haptics`, native only).
+- `useReducedMotion()` → every animation collapses to an instant change. Count-ups show the final number.
+- Lists: items fade + rise 8px on first mount only, staggered 30ms, max 8 items. Never animate on re-render.
+- Images: `expo-image` with 200ms fade-in over a `line`-coloured placeholder.
+
+---
+
+## Navigation and "what needs me" (the core IA change)
+
+Problem today: unread state is a per-Header dot, each Header opens its own socket (three sockets), tabs have no badges, the trades list shows no unread counts, no last message and no "your turn" signal. Important things are hidden.
+
+### InboxContext (one source of truth, built in 5.3)
+`mobile/src/context/InboxContext.tsx`, mounted inside `ShopDataProvider` in `src/app/_layout.tsx`. Exposes `useInbox()`:
+- `unreadNotifications: number`: seeded from `api.getNotifications(userId)` (`unreadCount`), +1 on socket `notification`.
+- `unreadByTrade: Record<tradeId, number>`: seeded by grouping unread notifications with `type === 'NEW_MESSAGE'` by `linkId` (server creates one per chat message; endpoint returns the latest 40). +1 on socket `notification` that carries `tradeSessionId`.
+- `markTradeSeen(tradeId)`: zero that trade locally and call `api.markNotificationsRead(userId, id)` for its unread NEW_MESSAGE ids. Called when the trade room opens and while it stays open.
+- `awaitingMe: Trade[]`: derived from `useShopData().trades` using the server's `trade.banner` flags: `canDeposit` (buyer must pay), `canShip` (seller must ship), `canConfirmReceived && shippedAt` (buyer must confirm). Refresh trades on any `notification` carrying `tradeId`.
+- `heldTotal: number`: sum of `agreedPrice` of my trades in `MONEY_IN_SAFE_HOLD` (for the wallet tab dot and the vault).
+- **One socket** for the whole app (`io(SOCKET_URL, {auth:{token}})`, `join_user`), reconnect on token change, disconnect on logout. Header and any other component stop opening their own socket. ChatTradeModal keeps its own trade-room socket for now (it needs `join_trade`); fold it into the shared socket in 5.6 if simple.
+
+### Where it shows up
+| Signal | Where |
+|---|---|
+| Unread chat messages (sum of `unreadByTrade`) | Numeric badge on the **Savdolarim** tab; per-row count + bold last message in the inbox |
+| Trades waiting for me (`awaitingMe.length`) | Saffron-outlined dot on Savdolarim when there are no unread messages; the **"Navbat sizda"** strip at the top of Home and of Savdolarim |
+| Unread notifications | Count on the bell in the header (Home, Savdolarim, Profil), max "9+" |
+| Money held (`heldTotal > 0`) | Small plum dot on **Hamyon** tab; plum layer in the vault |
+| My listings | First item on Profil ("Mening e'lonlarim · N"), and a segment in Savdolarim |
+
+Badge: danger fill, white 11/700 text, min 18×18, pops in with a 1→1.15→1 scale when the count goes up (no animation when it goes down).
+
+### "Navbat sizda" strip (Home + Savdolarim)
+A horizontally scrolling row of compact surface tiles (photo 40px, one-line verb, amount), only rendered when `awaitingMe` is non-empty. Each tile's verb is the action: "Toʻlov qiling", "Joʻnating", "Qabul qilganingizni tasdiqlang". Tapping opens the trade room scrolled to the panel. This is how a user never misses their turn.
+
+### Tab bar
+White surface, 1px top line, 5 tabs: Bosh sahifa / Savdolarim / Sotish / Hamyon / Profil, stroke icons from the board. Active = ink + 600 weight + icon stroke 2.0; inactive = muted. The active icon gets a short scale settle (0.9→1, 220ms). Sotish stays a normal tab (not a floating button) that opens AddProduct. Badges as above.
+
+### Deep links and push
+Keep `+native-intent.tsx`, `product/[id]`, `seller/[id]`, `trade/[id]`. Push tap (AppModalsContext:89) must call `markTradeSeen` when it opens a trade. Check web refresh on `/trade/<id>` still loads (Vercel SPA fallback).
+
+---
+
+## Creative ideas (where the app should feel alive)
+These are assigned to sub-phases below; each must respect reduce-motion.
+1. **The lock** (5.6): when money enters escrow the lock icon on the plum panel closes its shackle (path animation, 360ms) and the amount counts up from 0. When it is released, the shackle opens and the amount slides out toward the seller's name. This is the brand's one signature moment.
+2. **Live countdown** (5.6): "Pul 3 kun 4 soatdan keyin oʻtadi" ticks every minute from `autoReleaseAt`; under an hour it shows minutes. The progress segment for the current stage fills slowly in real time (0→1 across the hold window).
+3. **The vault** (5.8): wallet is two stacked layers: the paper "available" sheet on top and the plum "held" layer peeking out beneath it with its total. Tap the plum edge and it slides up, listing each held trade (photo, name, countdown). Money visibly lives in two places, exactly like the escrow model.
+4. **Money count-up** (5.2 primitive): balances and held amounts tick to their new value in 360ms, tabular figures so digits never jump sideways.
+5. **Ledger as a timeline** (5.8): grouped by day ("Bugun", "Kecha", date), each entry a sentence ("Malikaga 1 250 000 soʻm oʻtkazildi") with a +/− amount aligned right; plum dot for holds, green for incoming, ink for outgoing.
+6. **Send animation** (5.6): your bubble rises from the input and settles; incoming bubbles fade in. System events ("Malika tovarni joʻnatdi") are centred small lines, not bubbles.
+7. **Haptics** (native): light on press of the saffron button, success notification haptic on release/complete, warning haptic when opening a dispute.
+8. **Skeletons, not spinners** (5.4+): `line`-coloured blocks shaped like the real content with a slow opacity pulse.
+9. **Live preview while selling** (5.9): the listing card renders as you type, exactly as buyers will see it in the feed.
+10. **Trust row** (5.5): seller name · N ta savdo · member since, with a small green check only when they have completed trades; no fake stars.
+11. **Pull-to-refresh** (5.4, 5.7, 5.8): the native control tinted ink, plus the list items re-run their stagger once.
+
+---
+
+## Sub-phases
+
+### 5.1 Foundation
+- Read Expo SDK 58 docs for each package first, then `npx expo install react-native-reanimated react-native-gesture-handler expo-haptics expo-image @expo-google-fonts/golos-text @expo-google-fonts/piazzolla` (check reanimated's babel/worklets setup for SDK 58; never hand-edit android/ios). Note in the commit that a **new EAS dev build is required** for native.
+- `src/app/_layout.tsx`: `useFonts` (Golos 400/500/600/700, Piazzolla 400/600/700) behind `expo-splash-screen` (`preventAutoHideAsync` → hide when loaded); wrap in `GestureHandlerRootView`.
+- New `src/design/tokens.ts` (colours light/dark, type styles, spacing 4/8/12/16/20/24/32, radii 8/12/16/22/pill, motion), `src/design/useTheme.ts` (light only for now, dark wired in 5.14), `src/design/motion.ts` (durations, easings, `useReducedMotion` re-export).
+- Compat: keep `src/theme.ts` exporting `THEME`, but remap its values to the new palette so untouched screens shift toward the new look without breaking (blue primary → ink, brand green → success, backgrounds → paper/surface). Remove it in 5.14.
+- Icons: pick one stroke set. Preferred: `lucide-react-native` + `react-native-svg` (via `npx expo install react-native-svg`), matching the board's 1.8 stroke. If it doesn't fit SDK 58 cleanly, fall back to Ionicons `-outline` only. Add `src/design/Icon.tsx` wrapper so the set can be swapped later.
+- Verify U+02BB (oʻ) renders in both fonts on web export.
+- Commit: `feat(mobile): phase 5.1 design foundation (fonts, tokens, motion)`
+
+### 5.2 Primitives (`src/components/ui`, rewrite in place, keep export names)
+- `Text` (variants: title, amount, price, body, label, small, tab), `Button` (saffron primary / ink secondary / quiet / danger-link; press scale + haptic; loading state keeps width), `IconButton` (48dp), `Money` (count-up, unit at smaller size), `Chip` (40px, selected = ink), `Badge` (count + dot, pop animation), `Avatar` (initials fallback on `line`), `ListRow`, `Skeleton`, `Sheet` (bottom sheet with gesture dismiss; modal on web), `Toast` (top, 2.5s, one at a time, provider in root layout), `Input` (48px, lineStrong border, ink focus border), `EmptyState` (one line + one action, stroke illustration-free), `Divider`, `Screen` (paper bg + safe area).
+- Add a hidden dev route `src/app/dev-ui.tsx` (only when `__DEV__`) showing every primitive in both states for visual checks.
+- Commit: `feat(mobile): phase 5.2 UI primitives with motion`
+
+### 5.3 Navigation + InboxContext
+- Build `InboxContext` exactly as in "Navigation and what needs me". Remove the socket and unread fetch from `Header.tsx`; Header becomes a slim component (wordmark or title, bell with count, optional right action).
+- Rewrite `src/app/(tabs)/_layout.tsx` tab bar with the new icons and badges.
+- Add the `ActionStrip` ("Navbat sizda") component and place it on Home and Savdolarim.
+- TradesScreen: remove emoji from the filter chips (🛒 📦) now, full redesign in 5.7.
+- Profil: put "Mening e'lonlarim · N" first.
+- Check push-tap and deep links open trades and clear their unread count.
+- Commit: `feat(mobile): phase 5.3 inbox context, badges, action strip`
+
+### 5.4 Home feed (`MarketplaceScreen`, `ProductCard`, `SearchBar`, `KingKongGrid`, `FilterModal` trigger)
+- Match the Home board: wordmark + bell, 48px search, chip row (replace KingKongGrid icon grid with category chips), "Toshkentda yangi" heading + underlined city link (opens LocationPicker), 2-col photo grid (radius 12, price 17/700, title, "Name · N ta savdo").
+- Header collapses: search sticks to the top on scroll, wordmark fades out.
+- Skeleton grid on first load; image fade-in; pull-to-refresh; stagger on first mount.
+- Favourite heart as a 48dp stroke icon over the photo corner (no filled red blobs).
+- Commit: `feat(mobile): phase 5.4 home feed redesign`
+
+### 5.5 Product detail + seller profile (`ProductDetailModal`, `SellerProfileModal`)
+- Full-bleed swipeable gallery with a thin page indicator; price in Piazzolla? No: price stays Golos 700 (price rule), title 20/600.
+- Trust row (idea 10), description, delivery methods as plain lines with icons.
+- Sticky bottom bar: price on the left, saffron "Xavfsiz sotib olish" on the right; one line under it: "Pul sizga mahsulot kelguncha saqlanadi".
+- Seller profile: avatar, name, stats line, their listings grid (reuse ProductCard).
+- Commit: `feat(mobile): phase 5.5 product detail and seller`
+
+### 5.6 Trade room (`ChatTradeModal`, `src/app/trade/[id].tsx`)
+- Match the Trade board: top bar (back, thumb, title, "Sotuvchi: X · N ta savdo", more), plum panel with lock, amount, 3-segment track, "Navbat sizda…" sentence that changes by role/stage, one saffron action, red "Muammo bormi? Nizo ochish" link.
+- Panel states: NEGOTIATING (paper, not plum: no money held yet; saffron "Pulni saqlovga qoʻyish" for buyer), MONEY_IN_SAFE_HOLD (plum), COMPLETED (success line + amount, no plum), CANCELLED (muted), UNDER_INVESTIGATION (danger outline, admin note).
+- Ideas 1, 2, 6, 7. Panel collapses to a one-line plum bar when the user scrolls the chat up.
+- Call `markTradeSeen` on open and on each incoming message while open.
+- Commit: `feat(mobile): phase 5.6 trade room redesign`
+
+### 5.7 Savdolarim inbox (`TradesScreen`)
+- Title "Savdolarim" (Piazzolla 28) + bell. Segments: "Xabarlar" / "Mening e'lonlarim".
+- Xabarlar: ActionStrip at top, then sections **Navbat sizda** / **Faol** / **Yakunlangan** (collapsed by default). Row: product photo 56, other person's name + role word (sotuvchi/xaridor), last message (from `chatMessages[0]`, bold if unread), time, unread count badge, stage word in plum/green/red text.
+- Mening e'lonlarim: list with status (Sotuvda / Savdoda / Sotildi), views if available, quick edit.
+- Swipe is not needed; keep it tap-only.
+- Commit: `feat(mobile): phase 5.7 trades inbox`
+
+### 5.8 Wallet (`WalletScreen`, `WalletModal`, PaymentModal entry points)
+- Ideas 3, 4, 5. Available balance in Piazzolla 40 with count-up; held layer in plum; frozen (disputes) as a muted line if non-zero.
+- Actions: "Hisobni toʻldirish" (saffron, only if sandbox top-up allowed, else hidden) and "Kartaga yechish" (secondary) open Sheets. Keep all existing validation and error codes (BELOW_MINIMUM, INVALID_CARD, TOPUP_DISABLED, TOPUP_LIMIT) mapped to i18n strings.
+- Replace "Transaction Ledger History" hardcoded English with i18n.
+- Commit: `feat(mobile): phase 5.8 wallet vault`
+
+### 5.9 Sell flow (`AddProductModal`, sell tab)
+- Photo-first: step one is the photo picker (big tap area, reorder by long-press if cheap), then title/price/category/description/delivery on one scrolling form with a sticky live preview card (idea 9) on wide screens and a "Koʻrinishi" toggle on phones.
+- No numbered steps; progress is implied by the saffron button label ("Rasmlarni qoʻshish" → "E'lonni joylash").
+- Commit: `feat(mobile): phase 5.9 sell flow`
+
+### 5.10 Profile + my listings (`ProfileScreen`, `EditProfileModal` entry)
+- Header: avatar, name (Piazzolla 28), "N ta savdo · aʼzo 2026-dan", edit icon.
+- List rows (not cards): Mening e'lonlarim · N, Savdolarim, Hamyon, Bildirishnomalar · count, Til, Joylashuv, Yordam, Admin (if admin), Chiqish (danger text at the bottom).
+- Commit: `feat(mobile): phase 5.10 profile`
+
+### 5.11 Notifications (`NotificationModal`)
+- Full-height sheet, grouped by day, unread rows have an ink dot and 600 title. Each row says what happened and tapping goes to the thing (trade, product). "Hammasini oʻqilgan deb belgilash" quiet button. Strip emoji that the server puts in titles (e.g. `💬 `) at render time, server unchanged.
+- Updates `unreadNotifications` in InboxContext.
+- Commit: `feat(mobile): phase 5.11 notifications`
+
+### 5.12 Remaining modals
+FilterModal, LocationPickerModal, EditProfileModal, ReviewModal, ReportModal, ConfirmModal, AdminDisputeModal → Sheet primitive, new Input/Chip/Button, i18n check. One commit per two or three modals is fine.
+
+### 5.13 Payment + Auth (`PaymentModal`, `AuthModal` ~2.6k lines: read in chunks)
+- PaymentModal: plum preview of what will be held, method rows, one saffron "X soʻmni saqlovga qoʻyish".
+- AuthModal: wordmark, one field per step, big OTP cells, provider buttons as plain outlined rows (no brand-coloured imitations beyond the required Google/Telegram marks). Split the file into `src/components/auth/*` only if it helps the redesign; behaviour must not change.
+- Commit(s): `feat(mobile): phase 5.13 payment and auth`
+
+### 5.14 Polish
+- Dark mode: `useColorScheme` → dark tokens everywhere; check the TradeDark board.
+- Accessibility: labels on every IconButton, 48dp audit, font scaling up to 1.3 without clipping, contrast check.
+- Performance: FlatList tuning on feed/inbox, memoised rows, no animation on re-render.
+- Web: `WebModalFrame` restyled (paper backdrop, centred 480px column).
+- Delete `src/theme.ts` compat and `screenStyles.ts` once nothing imports them (`grep -rn "THEME\|screenStyles" mobile/src`).
+- Then ask the user before merging to `main` (merging deploys).
