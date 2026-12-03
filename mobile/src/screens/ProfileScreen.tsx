@@ -51,14 +51,14 @@ export function ProfileScreen() {
               <Text style={{ fontSize: 24, fontWeight: '800', color: '#19AB60' }}>tag</Text>
             </View>
             <Text style={styles.guestSubtitle}>
-              Online xavfsiz va hamyonbop savdo maydoni. E'lon berish, xarid qilish va xavfsiz hamyondan foydalanish uchun kiring.
+              {t.psGuestSubtitle}
             </Text>
             <TouchableOpacity
               style={styles.guestLoginBtn}
               onPress={() => openAuth()}
             >
               <Ionicons name="sparkles" size={18} color="#FFF" />
-              <Text style={styles.guestLoginBtnText}>Tizimga Kirish / Ro'yxatdan O'tish</Text>
+              <Text style={styles.guestLoginBtnText}>{t.psLoginRegister}</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -79,7 +79,7 @@ export function ProfileScreen() {
               <Text style={styles.profilePhone}>{formatPhoneNumber(currentUser?.phoneNumber)}</Text>
               <View style={styles.phoneVerifiedRow}>
                 <Ionicons name="checkmark-circle" size={14} color={THEME.colors.safeGreen} />
-                <Text style={styles.phoneVerifiedText}>Phone Verified Safe-Trader (SMS)</Text>
+                <Text style={styles.phoneVerifiedText}>{t.psPhoneVerified}</Text>
               </View>
             </View>
           </View>
@@ -88,17 +88,17 @@ export function ProfileScreen() {
           <View style={styles.trustCounterRow}>
             <View style={styles.trustCounterBox}>
               <Text style={styles.trustCounterVal}>{currentUser?.successfulSalesCount}</Text>
-              <Text style={styles.trustCounterLabel}>Sales Completed</Text>
+              <Text style={styles.trustCounterLabel}>{t.psSalesCompleted}</Text>
             </View>
             <View style={styles.trustCounterBox}>
               <Text style={styles.trustCounterVal}>{currentUser?.successfulBuysCount}</Text>
-              <Text style={styles.trustCounterLabel}>Purchases via Safe-Hold</Text>
+              <Text style={styles.trustCounterLabel}>{t.psPurchasesSafeHold}</Text>
             </View>
             <View style={styles.trustCounterBox}>
               <Text style={[styles.trustCounterVal, { color: THEME.colors.alertRed }]}>
                 {currentUser?.unresolvedReportsCount}
               </Text>
-              <Text style={styles.trustCounterLabel}>Open Reports</Text>
+              <Text style={styles.trustCounterLabel}>{t.psOpenReports}</Text>
             </View>
           </View>
 
@@ -201,7 +201,7 @@ export function ProfileScreen() {
           onPress={() => openAuth()}
         >
           <Ionicons name="sparkles-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>Yangi Akkaunt Ochish / Kirish (Google, TG, Email, Tel)</Text>
+          <Text style={styles.profileActionText}>{t.psSwitchAccount}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -292,8 +292,8 @@ export function ProfileScreen() {
             <Text style={{ fontSize: 15, fontWeight: '800', color: '#073B63' }}>Trust</Text>
             <Text style={{ fontSize: 15, fontWeight: '800', color: '#19AB60' }}>tag</Text>
           </View>
-          <Text style={styles.brandFooterSlogan}>ONLINE XAVFSIZ VA HAMYONBOP SAVDO</Text>
-          <Text style={styles.brandFooterVersion}>Versiya 1.0.0 • Central Safe-Hold</Text>
+          <Text style={styles.brandFooterSlogan}>{t.psSlogan}</Text>
+          <Text style={styles.brandFooterVersion}>{t.psVersion} 1.0.0 • Safe-Hold</Text>
         </View>
 
         <View style={{ height: 90 }} />

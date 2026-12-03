@@ -8,10 +8,12 @@ import { formatPrice } from '../utils/formatters';
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
 import { useAppModals } from '../context/AppModalsContext';
+import { useTranslation } from '../locales/i18n';
 import { styles } from './screenStyles';
 
 export function WalletScreen() {
   const { currentUser } = useAuth();
+  const { t } = useTranslation();
   const { openAuth, openWallet, openLocationPicker, openAdmin, openNotifications } = useAppModals();
 
   return (
@@ -28,16 +30,14 @@ export function WalletScreen() {
       />
 
       <ScrollView style={styles.tabViewContainer} showsVerticalScrollIndicator={false}>
-        <Text style={styles.screenTitle}>Markaziy Bank Xavfsiz Hamyoni</Text>
-        <Text style={styles.screenSubtitle}>
-          Safe-Hold escrow tizimi orqali to'liq kafolatlangan balansingiz:
-        </Text>
+        <Text style={styles.screenTitle}>{t.wsTitle}</Text>
+        <Text style={styles.screenSubtitle}>{t.wsSubtitle}</Text>
 
         {/* Balance Summary Card */}
         <View style={[styles.balanceCardInline]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <View>
-              <Text style={styles.balanceInlineLabel}>Mavjud Balans (Erkin)</Text>
+              <Text style={styles.balanceInlineLabel}>{t.wsAvailable}</Text>
               <Text style={styles.balanceInlineAmount}>
                 {formatPrice(currentUser?.wallet?.availableBalance || 0)}
               </Text>
@@ -51,13 +51,13 @@ export function WalletScreen() {
 
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <View>
-              <Text style={styles.balanceSubLabel}>Xavfsiz Savdoda (Safe-Hold)</Text>
+              <Text style={styles.balanceSubLabel}>{t.wsSafeHold}</Text>
               <Text style={styles.balanceSubVal}>
                 {formatPrice(currentUser?.wallet?.safeHoldBalance || 0)}
               </Text>
             </View>
             <View style={{ alignItems: 'flex-end' }}>
-              <Text style={styles.balanceSubLabel}>Muzlatilgan (Tekshiruvda)</Text>
+              <Text style={styles.balanceSubLabel}>{t.wsFrozen}</Text>
               <Text style={[styles.balanceSubVal, { color: THEME.colors.alertRed }]}>
                 {formatPrice(currentUser?.wallet?.frozenBalance || 0)}
               </Text>
@@ -72,7 +72,7 @@ export function WalletScreen() {
             onPress={() => openWallet()}
           >
             <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.walletActionBtnText}>Hamyonni To'ldirish</Text>
+            <Text style={styles.walletActionBtnText}>{t.wsTopUp}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -80,7 +80,7 @@ export function WalletScreen() {
             onPress={() => openWallet()}
           >
             <Ionicons name="card-outline" size={18} color={THEME.colors.primary} />
-            <Text style={[styles.walletActionBtnText, { color: THEME.colors.primary }]}>Kartaga Chiqarish</Text>
+            <Text style={[styles.walletActionBtnText, { color: THEME.colors.primary }]}>{t.wsWithdraw}</Text>
           </TouchableOpacity>
         </View>
 
@@ -88,10 +88,8 @@ export function WalletScreen() {
         <View style={styles.walletSecurityBox}>
           <Ionicons name="lock-closed" size={20} color={THEME.colors.safeGreen} />
           <View style={{ flex: 1, marginLeft: 10 }}>
-            <Text style={styles.walletSecurityTitle}>Markaziy Bank Xavfsizlik Kafolati</Text>
-            <Text style={styles.walletSecurityDesc}>
-              Sizning mablag'laringiz mustaqil Xavfsiz Hisobda saqlanadi. Mahsulot to'liq tekshirib olinmaguncha sotuvchiga o'tkazilmaydi.
-            </Text>
+            <Text style={styles.walletSecurityTitle}>{t.wsSecurityTitle}</Text>
+            <Text style={styles.walletSecurityDesc}>{t.wsSecurityDesc}</Text>
           </View>
         </View>
 
@@ -101,8 +99,8 @@ export function WalletScreen() {
           onPress={() => openWallet()}
         >
           <Ionicons name="receipt-outline" size={22} color="#FFF" />
-          <Text style={styles.openWalletLargeText}>To'liq Tranzaksiyalar Tarixi & Hisobot</Text>
-          <Text style={styles.openWalletSub}>Barcha kirim, chiqim va xavfsiz hold o'tkazmalari</Text>
+          <Text style={styles.openWalletLargeText}>{t.wsHistoryTitle}</Text>
+          <Text style={styles.openWalletSub}>{t.wsHistorySub}</Text>
         </TouchableOpacity>
 
         <View style={{ height: 100 }} />

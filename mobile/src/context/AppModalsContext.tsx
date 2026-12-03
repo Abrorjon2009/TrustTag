@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { useAuth } from './AuthContext';
 import { useShopData } from './ShopDataContext';
 import { listenForTradeTaps } from '../utils/pushNotifications';
+import { useTranslation } from '../locales/i18n';
 
 import { LocationPickerModal } from '../components/LocationPickerModal';
 import { AddProductModal } from '../components/AddProductModal';
@@ -41,6 +42,7 @@ const AppModalsContext = createContext<AppModalsContextValue | undefined>(undefi
 
 export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
+  const { t } = useTranslation();
   const { fetchUserTrades, fetchMyProducts, notifyProductsChanged } = useShopData();
 
   const [authVisible, setAuthVisible] = useState(false);
@@ -77,11 +79,11 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
         const trade = await api.startTrade({ productId: product.id, buyerId: userId, agreedPrice });
         return trade.id as string;
       } catch (err: any) {
-        alert(`Could not start trade: ${err.message}`);
+        alert(`${t.tradeStartFailed}: ${err.message}`);
         return null;
       }
     },
-    [userId],
+    [userId, t],
   );
 
   // Tapping a push notification opens that trade's chat (signed-in users only).

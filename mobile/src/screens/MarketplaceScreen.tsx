@@ -220,16 +220,16 @@ export function MarketplaceScreen() {
           <View style={styles.feedHeader}>
             <View style={styles.feedTitleRow}>
               <Ionicons name="sparkles" size={17} color={THEME.colors.primary} />
-              <Text style={styles.feedHeading}>Explore Discovery Feed</Text>
+              <Text style={styles.feedHeading}>{t.feedHeading}</Text>
             </View>
             <TouchableOpacity onPress={() => { setSelectedCategory('All'); setProductTypeFilter('ALL'); }}>
-              <Text style={styles.seeAllText}>See all →</Text>
+              <Text style={styles.seeAllText}>{t.seeAll}</Text>
             </TouchableOpacity>
           </View>
 
           {/* 2-Column Waterfall / Masonry Grid */}
           {isLoadingProducts && !isRefreshing ? (
-            <EmptyState loading message={t.findingProducts} />
+            <EmptyState loading message={t.loadingProducts} />
           ) : products.length === 0 ? (
             <EmptyState icon="search-outline" title={t.noMatchingTitle} message={t.noMatchingSub} />
           ) : (

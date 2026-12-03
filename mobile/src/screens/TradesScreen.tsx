@@ -63,7 +63,7 @@ export function TradesScreen() {
               activeOpacity={0.85}
             >
               <Ionicons name="add" size={18} color="#FFFFFF" />
-              <Text style={styles.addNewProductBtnText}>Yangi E'lon</Text>
+              <Text style={styles.addNewProductBtnText}>{t.tsNewListing}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -414,7 +414,7 @@ export function TradesScreen() {
                                     {chat.banner?.canShip && (
                                       <View style={styles.shipReadyBadge}>
                                         <Ionicons name="cube" size={11} color="#059669" />
-                                        <Text style={styles.shipReadyText}>Jo'natishga tayyor</Text>
+                                        <Text style={styles.shipReadyText}>{t.tsReadyToShip}</Text>
                                       </View>
                                     )}
                                   </View>

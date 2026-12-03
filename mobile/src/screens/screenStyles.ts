@@ -903,11 +903,6 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 4,
     height: 64,
   },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   centerTabItem: {
     flex: 1,
     alignItems: 'center',
@@ -938,17 +933,6 @@ export const styles = StyleSheet.create({
     fontWeight: '500',
     color: THEME.colors.textSecondary,
     marginTop: 2,
-  },
-  tabLabelActive: {
-    color: THEME.colors.primary,
-    fontWeight: '700',
-  },
-  activeTabIndicator: {
-    width: 20,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: THEME.colors.primary,
-    marginTop: 3,
   },
   langChip: {
     paddingHorizontal: 12,
