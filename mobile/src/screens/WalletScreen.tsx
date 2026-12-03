@@ -14,18 +14,16 @@ import { styles } from './screenStyles';
 export function WalletScreen() {
   const { currentUser } = useAuth();
   const { t } = useTranslation();
-  const { openAuth, openWallet, openLocationPicker, openAdmin, openNotifications } = useAppModals();
+  const { openAuth, openWallet, openAdmin, openNotifications } = useAppModals();
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
 
       <Header
-        onOpenLocationPicker={() => openLocationPicker()}
-        onOpenWallet={() => openWallet()}
+        title={t.tabWallet}
         onOpenAdmin={() => openAdmin()}
         onOpenNotifications={() => openNotifications()}
-        onOpenChats={() => router.navigate({ pathname: '/my-trades', params: { view: 'chats' } })}
         onOpenAuth={() => openAuth()}
       />
 

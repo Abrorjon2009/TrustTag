@@ -13,6 +13,7 @@ import { AuthProvider } from '../context/AuthContext';
 import { LocationProvider } from '../context/LocationContext';
 import { LanguageProvider } from '../locales/i18n';
 import { ShopDataProvider } from '../context/ShopDataContext';
+import { InboxProvider } from '../context/InboxContext';
 import { AppModalsProvider } from '../context/AppModalsContext';
 import { ToastProvider } from '../components/ui';
 
@@ -61,6 +62,7 @@ export default function RootLayout() {
               <View style={styles.mobilePhoneFrame}>
                 <ShopDataProvider>
                   <ToastProvider>
+                  <InboxProvider>
                   <AppModalsProvider>
                     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
                       <Stack.Screen name="(tabs)" />
@@ -72,6 +74,7 @@ export default function RootLayout() {
                       <Stack.Screen name="dev-ui" />
                     </Stack>
                   </AppModalsProvider>
+                  </InboxProvider>
                   </ToastProvider>
                 </ShopDataProvider>
               </View>

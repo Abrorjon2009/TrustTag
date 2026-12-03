@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../theme';
 import { formatPrice } from '../utils/formatters';
 import { Header } from '../components/Header';
+import { ActionStrip } from '../components/ActionStrip';
 import { EmptyState } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../locales/i18n';
@@ -17,7 +18,7 @@ export function TradesScreen() {
   const { currentUser } = useAuth();
   const { t } = useTranslation();
   const { userTrades, isLoadingTrades, fetchUserTrades, myProducts, isLoadingMyProducts, fetchMyProducts } = useShopData();
-  const { openAuth, openWallet, openAddProduct, openLocationPicker, openAdmin, openNotifications, openProduct, openTrade } = useAppModals();
+  const { openAuth, openAddProduct, openAdmin, openNotifications, openProduct, openTrade } = useAppModals();
   const { view } = useLocalSearchParams<{ view?: string }>();
   const chatsSubTab: 'ALL_CHATS' | 'MY_PRODUCTS' = view === 'products' ? 'MY_PRODUCTS' : 'ALL_CHATS';
   const [chatFilter, setChatFilter] = useState<'ALL' | 'BUYING' | 'SELLING'>('ALL');
@@ -35,11 +36,9 @@ export function TradesScreen() {
       <StatusBar style="dark" />
 
       <Header
-        onOpenLocationPicker={() => openLocationPicker()}
-        onOpenWallet={() => openWallet()}
+        title={t.navTrades}
         onOpenAdmin={() => openAdmin()}
         onOpenNotifications={() => openNotifications()}
-        onOpenChats={() => router.navigate({ pathname: '/my-trades', params: { view: 'chats' } })}
         onOpenAuth={() => openAuth()}
       />
 
@@ -107,6 +106,8 @@ export function TradesScreen() {
         {/* SUB-TAB 1: ALL CHATS */}
         {chatsSubTab === 'ALL_CHATS' && (
           <View style={{ flex: 1 }}>
+            <ActionStrip />
+
             {/* Filter Chips: All / Buying / Selling */}
             <View style={styles.chatFilterRow}>
               {(['ALL', 'BUYING', 'SELLING'] as const).map((filter) => {
@@ -120,8 +121,8 @@ export function TradesScreen() {
                   filter === 'ALL'
                     ? `${t.all || 'Barchasi'} (${count})`
                     : filter === 'BUYING'
-                    ? `🛒 ${t.buying || 'Xaridlarim'} (${count})`
-                    : `📦 ${t.selling || 'Sotuvlarim'} (${count})`;
+                    ? `${t.buying || 'Xaridlarim'} (${count})`
+                    : `${t.selling || 'Sotuvlarim'} (${count})`;
                 return (
                   <TouchableOpacity
                     key={filter}

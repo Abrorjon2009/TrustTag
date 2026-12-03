@@ -5,6 +5,9 @@ import React, { useState } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { useTheme } from '../design';
+import { ActionStrip } from '../components/ActionStrip';
+import { TabIcon } from '../components/TabIcon';
+import type { AwaitingTrade } from '../context/InboxContext';
 import {
   Avatar,
   Badge,
@@ -23,6 +26,15 @@ import {
   Text,
   useToast,
 } from '../components/ui';
+
+const mockTrade = (id: string, title: string, agreedPrice: number) =>
+  ({ id, agreedPrice, product: { title, images: [] } }) as unknown as AwaitingTrade['trade'];
+
+const MOCK_AWAITING: AwaitingTrade[] = [
+  { trade: mockTrade('t1', 'iPhone 13, 128 GB', 6200000), action: 'pay' },
+  { trade: mockTrade('t2', 'Velosiped Stels', 1450000), action: 'ship' },
+  { trade: mockTrade('t3', 'PlayStation 5', 5900000), action: 'confirm' },
+];
 
 const ENABLED = __DEV__ || Platform.OS === 'web';
 
@@ -170,6 +182,20 @@ function DevUi() {
             <Button label="Toast" variant="quiet" onPress={() => toast.show('Saved')} />
             <Button label="Success" variant="quiet" onPress={() => toast.show('Money released to seller', { tone: 'success' })} />
             <Button label="Error" variant="quiet" onPress={() => toast.show('Network error, try again', { tone: 'danger' })} />
+          </View>
+        </Section>
+
+        <Section title="Navigation: ActionStrip + tab marks">
+          <View style={{ marginHorizontal: -space.lg }}>
+            <ActionStrip items={MOCK_AWAITING} onOpen={(id) => toast.show(`Open trade ${id}`)} />
+          </View>
+          <View style={row}>
+            <TabIcon name="home" focused />
+            <TabIcon name="chat" focused={false} count={3} />
+            <TabIcon name="chat" focused={false} count={12} />
+            <TabIcon name="chat" focused={false} mark="action" />
+            <TabIcon name="wallet" focused={false} mark="held" />
+            <TabIcon name="user" focused={false} />
           </View>
         </Section>
 

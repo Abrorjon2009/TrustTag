@@ -4,6 +4,7 @@ import { Product } from '../types';
 import { api } from '../api/client';
 import { useAuth } from './AuthContext';
 import { useShopData } from './ShopDataContext';
+import { useInbox } from './InboxContext';
 import { listenForTradeTaps } from '../utils/pushNotifications';
 import { useTranslation } from '../locales/i18n';
 
@@ -44,6 +45,7 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
   const { t } = useTranslation();
   const { fetchUserTrades, fetchMyProducts, notifyProductsChanged } = useShopData();
+  const { refreshInbox } = useInbox();
 
   const [authVisible, setAuthVisible] = useState(false);
   const [walletVisible, setWalletVisible] = useState(false);
@@ -155,7 +157,10 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
 
       <NotificationModal
         visible={notificationsVisible}
-        onClose={() => setNotificationsVisible(false)}
+        onClose={() => {
+          setNotificationsVisible(false);
+          refreshInbox();
+        }}
         onSelectNotification={(linkId) => {
           if (linkId) openTrade(linkId);
         }}

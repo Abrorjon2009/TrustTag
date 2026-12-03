@@ -16,13 +16,14 @@ import { styles } from './screenStyles';
 export function ProfileScreen() {
   const { currentUser, logout } = useAuth();
   const { lang, setLang, t } = useTranslation();
-  const { favoriteProducts, fetchFavorites, userProfileData, fetchUserProfile } = useShopData();
-  const { openAuth, openWallet, openAddProduct, openLocationPicker, openAdmin, openNotifications, openEditProfile, openProduct } = useAppModals();
+  const { favoriteProducts, fetchFavorites, userProfileData, fetchUserProfile, myProducts, fetchMyProducts } = useShopData();
+  const { openAuth, openWallet, openAddProduct, openAdmin, openNotifications, openEditProfile, openProduct } = useAppModals();
   useFocusEffect(
     useCallback(() => {
       fetchUserProfile();
       fetchFavorites();
-    }, [fetchUserProfile, fetchFavorites]),
+      fetchMyProducts();
+    }, [fetchUserProfile, fetchFavorites, fetchMyProducts]),
   );
 
   return (
@@ -30,11 +31,9 @@ export function ProfileScreen() {
       <StatusBar style="dark" />
 
       <Header
-        onOpenLocationPicker={() => openLocationPicker()}
-        onOpenWallet={() => openWallet()}
+        title={t.tabProfile}
         onOpenAdmin={() => openAdmin()}
         onOpenNotifications={() => openNotifications()}
-        onOpenChats={() => router.navigate({ pathname: '/my-trades', params: { view: 'chats' } })}
         onOpenAuth={() => openAuth()}
       />
 
@@ -198,6 +197,14 @@ export function ProfileScreen() {
 
         <TouchableOpacity
           style={styles.profileActionBtn}
+          onPress={() => router.navigate({ pathname: '/my-trades', params: { view: 'products' } })}
+        >
+          <Ionicons name="cube-outline" size={20} color={THEME.colors.primary} />
+          <Text style={styles.profileActionText}>{`${t.profileMyListings} · ${myProducts.length}`}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.profileActionBtn}
           onPress={() => openAuth()}
         >
           <Ionicons name="sparkles-outline" size={20} color={THEME.colors.primary} />
@@ -228,16 +235,6 @@ export function ProfileScreen() {
         >
           <Ionicons name="chatbubbles-outline" size={20} color={THEME.colors.primary} />
           <Text style={styles.profileActionText}>{t.allChats || 'Barcha Chatlar va Xabarlar'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={() => {
-            router.navigate({ pathname: '/my-trades', params: { view: 'products' } });
-          }}
-        >
-          <Ionicons name="cube-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{t.myProductsAndChats || 'Mening E\'lonlarim & Xabarlar'}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity

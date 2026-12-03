@@ -11,6 +11,7 @@ import { KingKongGrid } from '../components/KingKongGrid';
 import { ProductCard } from '../components/ProductCard';
 import { FilterModal, ProductFilters } from '../components/FilterModal';
 import { Header } from '../components/Header';
+import { ActionStrip } from '../components/ActionStrip';
 import { EmptyState } from '../components/ui';
 import { useLocation } from '../context/LocationContext';
 import { useTranslation } from '../locales/i18n';
@@ -26,7 +27,7 @@ export function MarketplaceScreen() {
   const { selectedRegion, selectedDistrict, selectedCity } = useLocation();
   const { t } = useTranslation();
   const { favoriteProductIds, toggleFavorite, productsVersion } = useShopData();
-  const { openAuth, openWallet, openLocationPicker, openAdmin, openNotifications, openProduct } = useAppModals();
+  const { openAuth, openLocationPicker, openAdmin, openNotifications, openProduct } = useAppModals();
   // Products & Feed State
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoadingProducts, setIsLoadingProducts] = useState(true);
@@ -122,10 +123,8 @@ export function MarketplaceScreen() {
 
       <Header
         onOpenLocationPicker={() => openLocationPicker()}
-        onOpenWallet={() => openWallet()}
         onOpenAdmin={() => openAdmin()}
         onOpenNotifications={() => openNotifications()}
-        onOpenChats={() => router.navigate({ pathname: '/my-trades', params: { view: 'chats' } })}
         onOpenAuth={() => openAuth()}
       />
 
@@ -150,6 +149,9 @@ export function MarketplaceScreen() {
             />
           }
         >
+          {/* Trades waiting on me (hidden when none) */}
+          <ActionStrip />
+
           {/* Taobao Pill Search Bar */}
           <SearchBar
             onSearch={(q) => setSearchQuery(q)}

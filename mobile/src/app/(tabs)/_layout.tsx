@@ -1,112 +1,99 @@
 import React from 'react';
-import { ColorValue, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text as RNText } from 'react-native';
 import { Tabs } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../../theme';
+import { fonts, useTheme } from '../../design';
+import { TabIcon } from '../../components/TabIcon';
 import { useTranslation } from '../../locales/i18n';
 import { useAppModals } from '../../context/AppModalsContext';
-
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
-
-function tabIcon(active: IconName, inactive: IconName) {
-  // eslint-disable-next-line react/display-name
-  return ({ focused, color }: { focused: boolean; color: ColorValue }) => (
-    <Ionicons name={focused ? active : inactive} size={22} color={color as string} />
-  );
-}
-
-// The center "Sell" slot is not a screen: it opens the AddProduct modal.
-function SellTabButton({ label }: { label: string }) {
-  const { openAddProduct } = useAppModals();
-  return (
-    <TouchableOpacity
-      style={styles.centerTabItem}
-      onPress={openAddProduct}
-      activeOpacity={0.85}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-    >
-      <View style={styles.centerPostPill}>
-        <Ionicons name="add" size={26} color="#FFFFFF" />
-      </View>
-      <Text style={styles.centerTabLabel}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
+import { useInbox } from '../../context/InboxContext';
 
 export default function TabsLayout() {
   const { t } = useTranslation();
+  const { colors } = useTheme();
+  const { openAddProduct } = useAppModals();
+  const { unreadMessagesTotal, awaitingMe, heldTotal } = useInbox();
+
+  const tradesLabel =
+    unreadMessagesTotal > 0
+      ? `${t.navTrades} (${unreadMessagesTotal})`
+      : awaitingMe.length > 0
+        ? `${t.navTrades}, ${t.actionStripTitle}`
+        : t.navTrades;
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: THEME.colors.primary,
-        tabBarInactiveTintColor: THEME.colors.textSecondary,
-        tabBarStyle: styles.tabBar,
-        tabBarLabelStyle: styles.tabLabel,
+        tabBarActiveTintColor: colors.ink,
+        tabBarInactiveTintColor: colors.muted,
+        tabBarStyle: [styles.tabBar, { backgroundColor: colors.surface, borderTopColor: colors.line }],
+        tabBarLabel: ({ focused, color, children }) => (
+          <RNText
+            numberOfLines={1}
+            style={[styles.label, { color, fontFamily: focused ? fonts.bodySemiBold : fonts.bodyMedium }]}
+          >
+            {children}
+          </RNText>
+        ),
       }}
     >
       <Tabs.Screen
         name="index"
-        options={{ title: t.tabMarket, tabBarIcon: tabIcon('storefront', 'storefront-outline') }}
+        options={{
+          title: t.navHome,
+          tabBarIcon: ({ focused }) => <TabIcon name="home" focused={focused} />,
+        }}
       />
       <Tabs.Screen
         name="my-trades"
-        options={{ title: t.tabChats, tabBarIcon: tabIcon('chatbubbles', 'chatbubbles-outline') }}
+        options={{
+          title: t.navTrades,
+          tabBarAccessibilityLabel: tradesLabel,
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              name="chat"
+              focused={focused}
+              count={unreadMessagesTotal}
+              mark={awaitingMe.length > 0 ? 'action' : 'none'}
+            />
+          ),
+        }}
       />
+      {/* Sotish is not a screen: the tab opens the add-product sheet. */}
       <Tabs.Screen
         name="sell"
         options={{
           title: t.tabSell,
-          tabBarButton: () => <SellTabButton label={t.tabSell} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="plus" focused={focused} />,
+        }}
+        listeners={{
+          tabPress: (e) => {
+            e.preventDefault();
+            openAddProduct();
+          },
         }}
       />
       <Tabs.Screen
         name="wallet"
-        options={{ title: t.tabWallet, tabBarIcon: tabIcon('wallet', 'wallet-outline') }}
+        options={{
+          title: t.tabWallet,
+          tabBarIcon: ({ focused }) => (
+            <TabIcon name="wallet" focused={focused} mark={heldTotal > 0 ? 'held' : 'none'} />
+          ),
+        }}
       />
       <Tabs.Screen
         name="profile"
-        options={{ title: t.tabProfile, tabBarIcon: tabIcon('person', 'person-outline') }}
+        options={{
+          title: t.tabProfile,
+          tabBarIcon: ({ focused }) => <TabIcon name="user" focused={focused} />,
+        }}
       />
     </Tabs>
   );
 }
 
 const styles = StyleSheet.create({
-  tabBar: {
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-  },
-  tabLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  centerTabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: -14,
-  },
-  centerPostPill: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: THEME.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: THEME.colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 5,
-  },
-  centerTabLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: THEME.colors.textDark,
-    marginTop: 2,
-  },
+  tabBar: { borderTopWidth: 1, elevation: 0, shadowOpacity: 0 },
+  label: { fontSize: 11, lineHeight: 14 },
 });
