@@ -25,7 +25,7 @@ Checks for every sub-phase:
 | 5.3 | Navigation + InboxContext (badges, action strip) | ✅ |
 | 5.4 | Home feed | ✅ |
 | 5.5 | Product detail + seller profile | ✅ |
-| 5.6 | Trade room (plum panel + chat) | ☐ |
+| 5.6 | Trade room (plum panel + chat) | ✅ |
 | 5.7 | Savdolarim inbox | ☐ |
 | 5.8 | Wallet ("the vault") | ☐ |
 | 5.9 | Sell flow | ☐ |
@@ -258,6 +258,16 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Held panel: `Money` (`src/components/ui/Money.tsx`) has `tone="plum"` and `animate` (count-up on change), so idea 1 = Money animate + a lock icon whose shackle animates (transform only). `Sheet` props: `visible, onClose, title, dismissible, contentStyle`.
 - Unread gap: InboxContext only listens to `notification` and bumps `unreadByTrade`; messages that arrive while the room is open still bump the badge. Call `markTradeSeen(tradeId)` from the room on `new_message` (via `useInbox`), not only on close.
 - i18n: the only trade keys today are `tradeSwap`, `tradeStartFailed`, `tradeAutoReleaseAt` (uz ~192, ru ~459, en ~726). Everything else in the room is hardcoded (header role line "You are the Customer (Buyer)/Seller/Spectator", "Report", "Connecting to Safe Trade...", input placeholder, all confirm titles/messages, "Kelishilgan narx", edit-price title/placeholder/buttons, wait/safe boxes, button labels, error alerts). Add `tr*` keys in uz/ru/en.
+
+**Hand-off from 5.6:**
+- `ChatTradeModal` is fully rewritten (~960 lines) on `useTheme` + ui primitives; props and `src/app/trade/[id].tsx` are unchanged. ConfirmModal is no longer used here (still used by AdminDisputeModal/WalletModal); confirms, the price editor and the more menu are `Sheet`s. Errors show inline in the panel (Alert does nothing on web).
+- New tokens: palette `onPlum` (text/icons on plum), `Text` tones `onPlum` + `plumSoft`, `Money` tone `onPlum`. Use these for any plum surface (5.8 vault).
+- "Whose turn" rule (reuse for the 5.7 **Navbat sizda** section): NEGOTIATING → buyer (deposit); MONEY_IN_SAFE_HOLD && !shippedAt → seller (ship); MONEY_IN_SAFE_HOLD && shippedAt → buyer (confirm received). Everything else is nobody's turn. Copy: `trTurnBuyerWait/BuyerCheck/SellerShip/SellerWait`.
+- Stage words for inbox rows can reuse `trNegTitle`, `trCollapsedHeld` ("Pul seyfda"), `trStepShipped`, `trDoneTitle`, `trCancelledTitle`, `trDisputeTitle` (all uz/ru/en). Role line keys: `trSellerLine`/`trBuyerLine` ({name}, {n}).
+- Auto-release window: server gives ONLINE goods 1 day, others 5 (`server/src/routes/trades.ts` ship). `trConfirmShipDesc` takes `{n}`; the room computes it from `product.productType`. The live countdown (`trCountdown {time}` + `trDays/Hours/Minutes`) ticks every 60s.
+- The room calls `markTradeSeen` on open, on every `new_message` and on close, so inbox badges for the open trade stay at 0. Its own socket (`join_trade`) is kept; InboxContext was not changed.
+- Initial messages do not animate; only messages that arrive after open (tracked in a `knownAtOpen` set) fade/slide in. There is no optimistic bubble: the echoed `new_message` is animated.
+- i18n: 53 `tr*` keys added right after `tradeAutoReleaseAt` in uz/ru/en.
 
 ### 5.7 Savdolarim inbox (`TradesScreen`)
 - Title "Savdolarim" (Piazzolla 28) + bell. Segments: "Xabarlar" / "Mening e'lonlarim".

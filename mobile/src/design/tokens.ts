@@ -23,6 +23,8 @@ export interface Palette {
   bubbleOut: string;
   /** Text/icons on ink-filled controls (selected chip, send button). */
   onInk: string;
+  /** Text on the plum escrow panel (light in both modes). */
+  onPlum: string;
   /** Web-only backdrop behind the centred phone frame. */
   backdrop: string;
 }
@@ -44,6 +46,7 @@ export const palettes: Record<ColorScheme, Palette> = {
     danger: '#B3261E',
     bubbleOut: '#E9E4DC',
     onInk: '#F4F2EE',
+    onPlum: '#F4F2EE',
     backdrop: '#E2DDD6',
   },
   dark: {
@@ -62,6 +65,7 @@ export const palettes: Record<ColorScheme, Palette> = {
     danger: '#F07A6E',
     bubbleOut: '#2C2629',
     onInk: '#141113',
+    onPlum: '#F4F2EE',
     backdrop: '#0C0A0B',
   },
 };

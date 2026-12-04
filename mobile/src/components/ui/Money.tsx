@@ -5,7 +5,7 @@ import { useTranslation } from '../../locales/i18n';
 import { formatUzs } from '../../utils/formatters';
 
 export type MoneySize = 'hero' | 'md' | 'sm';
-export type MoneyTone = 'ink' | 'plum' | 'muted' | 'success' | 'danger';
+export type MoneyTone = 'ink' | 'plum' | 'muted' | 'success' | 'danger' | 'onPlum';
 
 export interface MoneyProps {
   amount: number;

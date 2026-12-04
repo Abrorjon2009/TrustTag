@@ -4,7 +4,7 @@ import { useTheme } from '../../design';
 import type { Theme } from '../../design';
 
 export type TextVariant = 'title' | 'heading' | 'amount' | 'price' | 'body' | 'bodyStrong' | 'label' | 'small' | 'tab';
-export type TextTone = 'ink' | 'muted' | 'plum' | 'success' | 'danger' | 'onInk' | 'onSaffron';
+export type TextTone = 'ink' | 'muted' | 'plum' | 'success' | 'danger' | 'onInk' | 'onSaffron' | 'onPlum' | 'plumSoft';
 
 export interface TextProps extends RNTextProps {
   variant?: TextVariant;
