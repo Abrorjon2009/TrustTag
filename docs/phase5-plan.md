@@ -203,6 +203,32 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Home header collapse = reanimated `scrollY` shared value outside an `Animated.ScrollView`; load-more is called via `scheduleOnRN` from the scroll worklet through a ref (avoids stale closures). Same trick works for a collapsing gallery header.
 - `KingKongGrid` and the old Home keys in `screenStyles.ts` are deleted. `Header` still has an `onOpenLocationPicker` prop that Home no longer passes (the city link moved into the feed heading); leave it.
 
+**Starting map (checked 2026-12-04, so no need to re-explore):**
+- `src/components/ProductDetailModal.tsx` (737 lines; JSX at 108–380, styles at 383+). It uses the old `THEME`, Ionicons, RN `Image` and `TouchableOpacity`, and has no `useTranslation`. Almost every string is hardcoded and mixes uz and en ("Negotiable Price", "Handover Method", "Delivery Fee", "Product Description", "Call", "Email", Alert texts). It also has emoji (🛡️ 🚀 ⚡ 📍), an alertRed heart, `#64748B` / `#2563EB` and shadows. Rewrite it fully on `useTheme` + ui primitives and move every string to i18n.
+  - Props `{product, visible, onClose, onStartTrade(product, agreedPrice), onOpenSellerProfile?(sellerId), onRequireAuth?}`. Keep them: `src/app/product/[id].tsx` (46 lines) wires them to AppModalsContext `startTrade` (then `router.replace('/trade/<id>')`), `openSeller` and `openAuth`. That route uses `getCachedProduct(id)` and falls back to `api.getProduct(id)`.
+  - Current order: navbar (back, category title, heart) → one main image with an "i / n" badge plus a thumbnail strip (no swipe) → price + pricingType tag + title + condition / ONLINE pill → seller card (avatar, name, "Trusttag Verified" when isPhoneVerified, sales count; tap → onOpenSellerProfile) → delivery block (location region•district•city, deliveryScope, deliveryMethods joined, deliveryPayer) → description → bottom dock (Call / Email + "Chat & Xavfsiz Savdo" button, greyed when it's your own listing).
+  - Logic to keep:
+    - `handleStartTradeClick`: not logged in → onRequireAuth; own listing → alert. Otherwise it opens a nested price-confirm Modal (numeric TextInput prefilled with the price; `handleConfirmStartTrade` parses it and falls back to `product.price`), then calls `onStartTrade`. Restyle that sheet with tokens.
+    - Call / Email use `Linking` with `product.seller.phoneNumber` / `email`. These are null unless the product has showPhone / showEmail; when null it shows a "hidden" alert. Keep them as quiet secondary IconButtons, or drop them in favour of the chat. Either way, no saffron.
+    - Images fall back to an unsplash URL. Replace that with a Skeleton / plain surface block.
+  - Favourites are local here: `api.getFavorites` on open plus `api.toggleFavorite`. Switch to `useShopData()` `{favoriteProductIds, toggleFavorite}` like MarketplaceScreen (`src/context/ShopDataContext.tsx:56`) so the heart stays in sync with the feed. Keep the onRequireAuth guard, because ShopData's toggle silently no-ops when logged out.
+- Product fields (`src/types/index.ts:52`):
+  - Core: `images[]`, `pricingType` FIXED|NEGOTIABLE|TRADE_SWAP, `productType` ONLINE|PHYSICAL, `condition` BRAND_NEW|LIKE_NEW|USED_GOOD|USED_FAIR|FOR_PARTS. i18n already has `conditionNew/LikeNew/UsedGood/Fair/Parts`.
+  - Delivery: `deliveryScope` WHOLE_COUNTRY|CUSTOM|ONLINE_ONLY, `deliveryPayer` FREE_DELIVERY|BUYER_PAYS|NEGOTIABLE, and `deliveryMethods` (already-parsed string[]). Method ids come from AddProductModal: IN_PERSON_MEETUP, COURIER, POST_MAIL, ONLINE_DELIVERY.
+  - `deliveryReach[]` with region/district/city `.name`; `itemRegion/itemDistrict/itemCity` `.name`.
+  - `seller` comes from `GET /products/:id`: id, fullName, avatarUrl, phoneNumber?, email?, isPhoneVerified, successfulSalesCount, successfulBuysCount, unresolvedReportsCount, and **createdAt** (this is "member since"). Format the year with `formatUzbekDate`, or just `new Date().getFullYear()`.
+- `src/components/SellerProfileModal.tsx` (258 lines; JSX at 1–170, styles after). It already uses `useTranslation` but still has `THEME`, Ionicons, an ActivityIndicator loader, a ⭐ star badge (`averageRating ?? 5.0`, which is fake: drop it per idea 10), a red reports stat, and listings as rows with an unsplash fallback.
+  - Props `{sellerId, visible, onClose, onSelectProduct(product)}`. The route `src/app/seller/[id].tsx` (20 lines) passes `openProduct`. The listing tap calls `onClose()` and then `onSelectProduct`.
+  - Data comes from `api.getUserProfile(id)` → `GET /users/:id` (`server/src/routes/users.ts:48`). It returns id, fullName, avatarUrl, isPhoneVerified, isEmailVerified, successful{Sales,Buys}Count, unresolvedReportsCount, createdAt, averageRating, reviewsReceived[] (author, rating, comment, createdAt) and productsListed[] (AVAILABLE only, take 20, images/deliveryMethods parsed, seller nested). That is enough for ProductCard as-is.
+  - Existing keys: `sellerProfile`, `spNotFound`, `spVerified`, `spSales`, `spBuys`, `spReports`, `spActiveListings` ({n}), `spNoListings`, `spReviews` ({n}), `spNoReviews`, `spAnonymous`.
+  - Reviews: keep them as plain quiet rows, with the rating as a number or a small ink mark, never ⭐.
+- No i18n keys exist yet for the detail screen. You'll need, for example:
+  - Buy flow: buy CTA "Xavfsiz sotib olish", the hold note "Pul sizga mahsulot kelguncha saqlanadi", own-listing text, price-confirm sheet title/desc/cancel/confirm.
+  - Content: pricing types, section labels (description, delivery), deliveryScope / payer / method labels.
+  - Seller: member since "{y} yildan beri", call/email hidden messages.
+  - Add all of them in uz/ru/en.
+- Use `Money` for the price in the sticky bar. The bar is the only saffron button on the screen; the heart follows the 5.4 rule. For gallery paging, a horizontal `ScrollView pagingEnabled` + `onMomentumScrollEnd` is enough (it works on web); use expo-image.
+
 ### 5.6 Trade room (`ChatTradeModal`, `src/app/trade/[id].tsx`)
 - Match the Trade board: top bar (back, thumb, title, "Sotuvchi: X · N ta savdo", more), plum panel with lock, amount, 3-segment track, "Navbat sizda…" sentence that changes by role/stage, one saffron action, red "Muammo bormi? Nizo ochish" link.
 - Panel states: NEGOTIATING (paper, not plum: no money held yet; saffron "Pulni saqlovga qoʻyish" for buyer), MONEY_IN_SAFE_HOLD (plum), COMPLETED (success line + amount, no plum), CANCELLED (muted), UNDER_INVESTIGATION (danger outline, admin note).
