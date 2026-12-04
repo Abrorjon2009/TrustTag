@@ -24,7 +24,7 @@ Checks for every sub-phase:
 | 5.2 | Primitives | ✅ |
 | 5.3 | Navigation + InboxContext (badges, action strip) | ✅ |
 | 5.4 | Home feed | ✅ |
-| 5.5 | Product detail + seller profile | ☐ |
+| 5.5 | Product detail + seller profile | ✅ |
 | 5.6 | Trade room (plum panel + chat) | ☐ |
 | 5.7 | Savdolarim inbox | ☐ |
 | 5.8 | Wallet ("the vault") | ☐ |
@@ -228,6 +228,15 @@ These are assigned to sub-phases below; each must respect reduce-motion.
   - Seller: member since "{y} yildan beri", call/email hidden messages.
   - Add all of them in uz/ru/en.
 - Use `Money` for the price in the sticky bar. The bar is the only saffron button on the screen; the heart follows the 5.4 rule. For gallery paging, a horizontal `ScrollView pagingEnabled` + `onMomentumScrollEnd` is enough (it works on web); use expo-image.
+
+**Hand-off from 5.5:**
+- `ProductDetailModal` and `SellerProfileModal` are fully rewritten on `useTheme` + ui primitives (no THEME, Ionicons, emoji or shadows left). Props and the route wrappers (`src/app/product/[id].tsx`, `src/app/seller/[id].tsx`) are unchanged.
+- The buy flow is unchanged: the saffron "Xavfsiz sotib olish" bar opens a price-confirm `Sheet`, which calls `onStartTrade(product, agreedPrice)` → AppModalsContext `startTrade` → `router.replace('/trade/<id>')`. That is the entry point into the 5.6 trade room.
+- Favourites on the detail screen and the seller grid use `useShopData()` `{favoriteProductIds, toggleFavorite}`, so the heart is in sync with the feed. Toggle is passed only when logged in (ShopData no-ops otherwise).
+- The hero price is a `Text` with `fonts.bodyBold` (Golos 700), not `Money` (Money uses the display font). `Money` is used only in the sticky bar.
+- The seller listings grid reuses `ProductCard` with the 2-column `idx % 2 === col` split; reviews are quiet rows (star icon in ink + `pdRating`), and the fake `averageRating ?? 5.0` badge is gone.
+- i18n: 32 `pd*` keys added after `spAnonymous` in uz/ru/en (buy CTA, hold note, price sheet, scope/payer/method labels, member-since `{y}`, reports `{n}`, rating `{n}`, hidden-contact alerts). The condition key is `conditionFair`, not `conditionUsedFair`.
+- `usePress` returns `{onPressIn, onPressOut, animatedStyle}`: wrap the pressable content in `Animated.View style={animatedStyle}` (there is no `.style`).
 
 ### 5.6 Trade room (`ChatTradeModal`, `src/app/trade/[id].tsx`)
 - Match the Trade board: top bar (back, thumb, title, "Sotuvchi: X · N ta savdo", more), plum panel with lock, amount, 3-segment track, "Navbat sizda…" sentence that changes by role/stage, one saffron action, red "Muammo bormi? Nizo ochish" link.

@@ -1,12 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Modal, TouchableOpacity, ScrollView, Image, StyleSheet, ActivityIndicator } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
-import { Product } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../api/client';
-import { formatPrice } from '../utils/formatters';
-import { WebModalFrame } from './WebModalFrame';
+import { useAuth } from '../context/AuthContext';
+import { useShopData } from '../context/ShopDataContext';
 import { useTranslation } from '../locales/i18n';
+import { Icon, useTheme } from '../design';
+import { Product } from '../types';
+import { Avatar, Divider, EmptyState, IconButton, Skeleton, Text } from './ui';
+import { ProductCard } from './ProductCard';
+import { WebModalFrame } from './WebModalFrame';
 
 interface SellerProfileModalProps {
   sellerId: string | null;
@@ -15,15 +18,47 @@ interface SellerProfileModalProps {
   onSelectProduct: (product: Product) => void;
 }
 
+interface SellerReview {
+  id: string;
+  rating: number;
+  comment?: string | null;
+  createdAt: string;
+  author?: { fullName?: string | null } | null;
+}
+
+interface SellerProfile {
+  fullName: string;
+  avatarUrl?: string | null;
+  isPhoneVerified?: boolean;
+  createdAt?: string;
+  successfulSalesCount?: number;
+  successfulBuysCount?: number;
+  unresolvedReportsCount?: number;
+  productsListed?: Product[];
+  reviewsReceived?: SellerReview[];
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}.${mm}.${d.getFullYear()}`;
+}
+
 export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
   sellerId,
   visible,
   onClose,
   onSelectProduct,
 }) => {
+  const { currentUser } = useAuth();
+  const { favoriteProductIds, toggleFavorite } = useShopData();
   const { t } = useTranslation();
-  const [profile, setProfile] = useState<any>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const { colors, space } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [profile, setProfile] = useState<SellerProfile | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     if (visible && sellerId) {
@@ -31,133 +66,167 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
       setProfile(null);
       api
         .getUserProfile(sellerId)
-        .then((data) => setProfile(data))
-        .catch((err) => console.error('Failed to load seller profile:', err))
+        .then(setProfile)
+        .catch(console.error)
         .finally(() => setIsLoading(false));
     }
   }, [visible, sellerId]);
 
   if (!visible || !sellerId) return null;
 
+  const listings = profile?.productsListed ?? [];
+  const reviews = profile?.reviewsReceived ?? [];
+  const sinceYear = profile?.createdAt ? new Date(profile.createdAt).getFullYear() : null;
+  const stats = profile
+    ? [
+        `${t.spSales}: ${profile.successfulSalesCount ?? 0}`,
+        `${t.spBuys}: ${profile.successfulBuysCount ?? 0}`,
+        sinceYear ? t.pdMemberSince.replace('{y}', String(sinceYear)) : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  const reports = profile?.unresolvedReportsCount ?? 0;
+
+  const openListing = (product: Product) => {
+    onClose();
+    onSelectProduct(product);
+  };
+
+  const renderGrid = () => (
+    <View style={[styles.gridRow, { paddingHorizontal: space.lg, gap: space.md }]}>
+      {[0, 1].map((col) => (
+        <View key={col} style={[styles.flex, { gap: space.xl }]}>
+          {listings.map((item, idx) =>
+            idx % 2 === col ? (
+              <ProductCard
+                key={item.id}
+                product={item}
+                onPress={() => openListing(item)}
+                isFavorite={favoriteProductIds.includes(item.id)}
+                onToggleFavorite={currentUser ? () => toggleFavorite(item.id) : undefined}
+              />
+            ) : null,
+          )}
+        </View>
+      ))}
+    </View>
+  );
+
+  const renderSkeleton = () => (
+    <View style={{ paddingHorizontal: space.lg, gap: space.xxl, paddingTop: space.lg }}>
+      <View style={[styles.identity, { gap: space.lg }]}>
+        <Skeleton width={64} height={64} radius={32} />
+        <View style={[styles.flex, { gap: space.sm }]}>
+          <Skeleton width="60%" height={22} />
+          <Skeleton width="85%" height={14} />
+        </View>
+      </View>
+      <View style={[styles.gridRow, { gap: space.md }]}>
+        {[0, 1].map((col) => (
+          <View key={col} style={[styles.flex, { gap: space.sm }]}>
+            <View style={styles.square}>
+              <Skeleton height="100%" radius={12} />
+            </View>
+            <Skeleton width="45%" height={16} />
+            <Skeleton width="80%" height={12} />
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible animationType="slide" onRequestClose={onClose}>
       <WebModalFrame>
-        <View style={styles.container}>
-          <View style={styles.header}>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>{t.sellerProfile}</Text>
-            <View style={{ width: 32 }} />
+        <View style={[styles.flex, { backgroundColor: colors.paper }]}>
+          <View
+            style={[
+              styles.topBar,
+              { paddingTop: insets.top + space.xs, paddingHorizontal: space.sm, gap: space.xs },
+            ]}
+          >
+            <IconButton icon="arrow-left" accessibilityLabel={t.uiClose} onPress={onClose} />
+            <Text variant="heading" numberOfLines={1} style={styles.flex}>
+              {t.sellerProfile}
+            </Text>
           </View>
 
           {isLoading ? (
-            <View style={styles.loaderCenter}>
-              <ActivityIndicator size="large" color={THEME.colors.primary} />
-            </View>
+            renderSkeleton()
           ) : !profile ? (
-            <View style={styles.loaderCenter}>
-              <Text style={styles.emptyText}>{t.spNotFound}</Text>
-            </View>
+            <EmptyState icon="user" title={t.spNotFound} actionLabel={t.uiClose} onAction={onClose} />
           ) : (
-            <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-              {/* Seller Card */}
-              <View style={styles.profileCard}>
-                <View style={styles.profileRow}>
-                  {profile.avatarUrl ? (
-                    <Image source={{ uri: profile.avatarUrl }} style={styles.avatar} />
-                  ) : (
-                    <View style={[styles.avatar, styles.avatarPlaceholder]}>
-                      <Text style={styles.avatarInitial}>{profile.fullName?.charAt(0) || 'S'}</Text>
+            <ScrollView
+              style={styles.flex}
+              contentContainerStyle={{ paddingBottom: insets.bottom + space.xxxl }}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Identity */}
+              <View style={[styles.identity, { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.lg }]}>
+                <Avatar name={profile.fullName} uri={profile.avatarUrl ?? undefined} size={64} />
+                <View style={[styles.flex, { gap: space.xs }]}>
+                  <Text variant="title" numberOfLines={2}>
+                    {profile.fullName || t.cardSellerFallback}
+                  </Text>
+                  {profile.isPhoneVerified ? (
+                    <View style={[styles.inline, { gap: space.xs }]}>
+                      <Icon name="check-circle" size={16} color={colors.success} />
+                      <Text variant="small" style={{ color: colors.success }}>{t.spVerified}</Text>
                     </View>
-                  )}
-                  <View style={{ flex: 1, marginLeft: 14 }}>
-                    <Text style={styles.name}>{profile.fullName}</Text>
-                    <View style={styles.badgeRow}>
-                      {profile.isPhoneVerified && (
-                        <View style={styles.verifiedBadge}>
-                          <Ionicons name="checkmark-circle" size={13} color={THEME.colors.safeGreen} />
-                          <Text style={styles.verifiedText}>{t.spVerified}</Text>
-                        </View>
-                      )}
-                      <View style={styles.ratingBadge}>
-                        <Ionicons name="star" size={13} color={THEME.colors.vipGold} />
-                        <Text style={styles.ratingText}>{profile.averageRating ?? 5.0}</Text>
-                      </View>
-                    </View>
-                  </View>
-                </View>
-
-                <View style={styles.statsRow}>
-                  <View style={styles.statBox}>
-                    <Text style={styles.statVal}>{profile.successfulSalesCount ?? 0}</Text>
-                    <Text style={styles.statLabel}>{t.spSales}</Text>
-                  </View>
-                  <View style={styles.statBox}>
-                    <Text style={styles.statVal}>{profile.successfulBuysCount ?? 0}</Text>
-                    <Text style={styles.statLabel}>{t.spBuys}</Text>
-                  </View>
-                  <View style={styles.statBox}>
-                    <Text style={[styles.statVal, { color: THEME.colors.alertRed }]}>
-                      {profile.unresolvedReportsCount ?? 0}
-                    </Text>
-                    <Text style={styles.statLabel}>{t.spReports}</Text>
-                  </View>
+                  ) : null}
                 </View>
               </View>
+              <View style={{ paddingHorizontal: space.lg, marginTop: space.md, gap: space.xs }}>
+                <Text variant="label" tone="muted">{stats}</Text>
+                {reports > 0 ? (
+                  <View style={[styles.inline, { gap: space.xs }]}>
+                    <Icon name="flag" size={14} color={colors.muted} />
+                    <Text variant="small" tone="muted">{t.pdReports.replace('{n}', String(reports))}</Text>
+                  </View>
+                ) : null}
+              </View>
 
-              {/* Active Listings */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.sectionTitle}>
-                  {t.spActiveListings.replace('{n}', String(profile.productsListed?.length || 0))}
+              {/* Listings */}
+              <View style={{ marginTop: space.xxl, gap: space.md }}>
+                <Text variant="heading" style={{ paddingHorizontal: space.lg }}>
+                  {t.spActiveListings.replace('{n}', String(listings.length))}
                 </Text>
-                {!profile.productsListed || profile.productsListed.length === 0 ? (
-                  <Text style={styles.emptyText}>{t.spNoListings}</Text>
+                {listings.length ? (
+                  renderGrid()
                 ) : (
-                  profile.productsListed.map((prod: Product) => (
-                    <TouchableOpacity
-                      key={prod.id}
-                      style={styles.listingRow}
-                      onPress={() => {
-                        onClose();
-                        onSelectProduct(prod);
-                      }}
-                    >
-                      <Image
-                        source={{ uri: prod.images?.[0] || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=200' }}
-                        style={styles.listingThumb}
-                      />
-                      <View style={{ flex: 1, marginLeft: 10 }}>
-                        <Text style={styles.listingTitle} numberOfLines={1}>{prod.title}</Text>
-                        <Text style={styles.listingPrice}>{formatPrice(prod.price)}</Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color={THEME.colors.textMuted} />
-                    </TouchableOpacity>
-                  ))
+                  <Text variant="body" tone="muted" style={{ paddingHorizontal: space.lg }}>
+                    {t.spNoListings}
+                  </Text>
                 )}
               </View>
 
               {/* Reviews */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.sectionTitle}>
-                  {t.spReviews.replace('{n}', String(profile.reviewsReceived?.length || 0))}
-                </Text>
-                {!profile.reviewsReceived || profile.reviewsReceived.length === 0 ? (
-                  <Text style={styles.emptyText}>{t.spNoReviews}</Text>
-                ) : (
-                  profile.reviewsReceived.map((rev: any) => (
-                    <View key={rev.id} style={styles.reviewBox}>
-                      <View style={styles.reviewHeader}>
-                        <Text style={styles.reviewAuthor}>{rev.author?.fullName || t.spAnonymous}</Text>
-                        <Text style={styles.reviewStars}>{'⭐'.repeat(rev.rating)}</Text>
+              <View style={{ marginTop: space.xxl, paddingHorizontal: space.lg, gap: space.md }}>
+                <Text variant="heading">{t.spReviews.replace('{n}', String(reviews.length))}</Text>
+                {reviews.length ? (
+                  reviews.map((review, i) => (
+                    <View key={review.id} style={{ gap: space.md }}>
+                      {i > 0 ? <Divider /> : null}
+                      <View style={{ gap: space.xs }}>
+                        <View style={[styles.inline, { gap: space.sm }]}>
+                          <Text variant="bodyStrong" numberOfLines={1} style={styles.shrink}>
+                            {review.author?.fullName || t.spAnonymous}
+                          </Text>
+                          <View style={[styles.inline, { gap: 2 }]}>
+                            <Icon name="star" size={14} color={colors.ink} />
+                            <Text variant="small">{t.pdRating.replace('{n}', String(review.rating))}</Text>
+                          </View>
+                        </View>
+                        {review.comment ? <Text variant="body">{review.comment}</Text> : null}
+                        <Text variant="small" tone="muted">{formatDate(review.createdAt)}</Text>
                       </View>
-                      {rev.comment ? <Text style={styles.reviewComment}>"{rev.comment}"</Text> : null}
-                      <Text style={styles.reviewDate}>{new Date(rev.createdAt).toLocaleDateString()}</Text>
                     </View>
                   ))
+                ) : (
+                  <Text variant="body" tone="muted">{t.spNoReviews}</Text>
                 )}
               </View>
-              <View style={{ height: 40 }} />
             </ScrollView>
           )}
         </View>
@@ -167,92 +236,11 @@ export const SellerProfileModal: React.FC<SellerProfileModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: THEME.colors.canvasBg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.colors.borderSubtle,
-  },
-  closeBtn: { padding: 6 },
-  headerTitle: { fontSize: 17, fontWeight: '800', color: THEME.colors.textPrimary },
-  loaderCenter: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  body: { flex: 1, padding: 14 },
-  profileCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: THEME.borderRadius.lg,
-    padding: 16,
-    marginBottom: 12,
-    ...THEME.shadows.card,
-  },
-  profileRow: { flexDirection: 'row', alignItems: 'center' },
-  avatar: { width: 58, height: 58, borderRadius: 29 },
-  avatarPlaceholder: { backgroundColor: THEME.colors.primary, justifyContent: 'center', alignItems: 'center' },
-  avatarInitial: { color: '#FFF', fontSize: 22, fontWeight: '800' },
-  name: { fontSize: 18, fontWeight: '800', color: THEME.colors.textPrimary },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.colors.safeGreenLight,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    gap: 4,
-  },
-  verifiedText: { fontSize: 11, fontWeight: '700', color: THEME.colors.safeGreen },
-  ratingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.colors.vipGoldLight,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    gap: 4,
-  },
-  ratingText: { fontSize: 11, fontWeight: '800', color: '#B45309' },
-  statsRow: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: THEME.colors.borderSubtle,
-    marginTop: 14,
-    paddingTop: 12,
-  },
-  statBox: { flex: 1, alignItems: 'center' },
-  statVal: { fontSize: 17, fontWeight: '900', color: THEME.colors.textPrimary },
-  statLabel: { fontSize: 11, color: THEME.colors.textSecondary, marginTop: 2 },
-  sectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: THEME.borderRadius.lg,
-    padding: 16,
-    marginBottom: 12,
-    ...THEME.shadows.card,
-  },
-  sectionTitle: { fontSize: 14, fontWeight: '800', color: THEME.colors.textPrimary, marginBottom: 10 },
-  emptyText: { fontSize: 12, color: THEME.colors.textMuted },
-  listingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderTopWidth: 0.5,
-    borderTopColor: THEME.colors.borderSubtle,
-  },
-  listingThumb: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#F1F5F9' },
-  listingTitle: { fontSize: 13, fontWeight: '700', color: THEME.colors.textPrimary },
-  listingPrice: { fontSize: 13, fontWeight: '800', color: THEME.colors.primary, marginTop: 2 },
-  reviewBox: {
-    paddingVertical: 10,
-    borderTopWidth: 0.5,
-    borderTopColor: THEME.colors.borderSubtle,
-  },
-  reviewHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  reviewAuthor: { fontSize: 12, fontWeight: '700', color: THEME.colors.textPrimary },
-  reviewStars: { fontSize: 11 },
-  reviewComment: { fontSize: 12, color: THEME.colors.textSecondary, fontStyle: 'italic', marginTop: 4 },
-  reviewDate: { fontSize: 10, color: THEME.colors.textMuted, marginTop: 4 },
+  flex: { flex: 1 },
+  shrink: { flexShrink: 1 },
+  topBar: { flexDirection: 'row', alignItems: 'center' },
+  identity: { flexDirection: 'row', alignItems: 'center' },
+  inline: { flexDirection: 'row', alignItems: 'center' },
+  gridRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  square: { width: '100%', aspectRatio: 1 },
 });

@@ -1,11 +1,25 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Modal, Image, ScrollView, TouchableOpacity, TextInput, StyleSheet, Linking, Alert } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  Linking,
+  Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
+import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Product } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { api } from '../api/client';
-import { formatPrice } from '../utils/formatters';
+import { useShopData } from '../context/ShopDataContext';
+import { useTranslation } from '../locales/i18n';
+import { Icon, IconName, motion, useTheme } from '../design';
+import { formatUzs } from '../utils/formatters';
+import { Avatar, Button, IconButton, Input, Money, Sheet, Text, usePress } from './ui';
 import { WebModalFrame } from './WebModalFrame';
 
 interface ProductDetailModalProps {
@@ -17,6 +31,62 @@ interface ProductDetailModalProps {
   onRequireAuth?: () => void;
 }
 
+type T = ReturnType<typeof useTranslation>['t'];
+
+function conditionLabel(t: T, condition: Product['condition']): string | null {
+  switch (condition) {
+    case 'BRAND_NEW': return t.conditionNew;
+    case 'LIKE_NEW': return t.conditionLikeNew;
+    case 'USED_GOOD': return t.conditionUsedGood;
+    case 'USED_FAIR': return t.conditionFair;
+    case 'FOR_PARTS': return t.conditionParts;
+    default: return null;
+  }
+}
+
+function pricingLabel(t: T, pricingType: Product['pricingType']): string {
+  if (pricingType === 'NEGOTIABLE') return t.negotiable;
+  if (pricingType === 'TRADE_SWAP') return t.tradeSwap;
+  return t.fixedPrice;
+}
+
+function scopeLabel(t: T, product: Product): string | null {
+  if (product.deliveryScope === 'WHOLE_COUNTRY') return t.pdScopeCountry;
+  if (product.deliveryScope === 'ONLINE_ONLY') return t.pdScopeOnline;
+  if (product.deliveryScope === 'CUSTOM') {
+    const places = (product.deliveryReach ?? [])
+      .map((r) => r.city?.name || r.district?.name || r.region?.name)
+      .filter(Boolean);
+    return places.length ? `${t.pdScopeCustom}: ${places.join(', ')}` : t.pdScopeCustom;
+  }
+  return null;
+}
+
+function payerLabel(t: T, payer: Product['deliveryPayer']): string | null {
+  if (payer === 'FREE_DELIVERY') return t.pdPayerFree;
+  if (payer === 'BUYER_PAYS') return t.pdPayerBuyer;
+  if (payer === 'NEGOTIABLE') return t.pdPayerNegotiable;
+  return null;
+}
+
+const METHOD_KEYS: Record<string, keyof T> = {
+  IN_PERSON_MEETUP: 'pdMethodMeetup',
+  COURIER: 'pdMethodCourier',
+  POST_MAIL: 'pdMethodPost',
+  ONLINE_DELIVERY: 'pdMethodOnline',
+};
+
+/** One plain line with a leading icon (spec: "plain lines with icons"). */
+function FactLine({ icon, text }: { icon: IconName; text: string }) {
+  const { colors, space } = useTheme();
+  return (
+    <View style={[styles.factLine, { gap: space.md }]}>
+      <Icon name={icon} size={20} color={colors.muted} />
+      <Text variant="body" style={styles.flex}>{text}</Text>
+    </View>
+  );
+}
+
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
   visible,
@@ -26,712 +96,351 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onRequireAuth,
 }) => {
   const { currentUser } = useAuth();
-  const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(0);
-  const [showPriceNegotiateModal, setShowPriceNegotiateModal] = useState(false);
-  const [negotiatedPriceInput, setNegotiatedPriceInput] = useState('');
-  const [isFavorite, setIsFavorite] = useState(false);
+  const { favoriteProductIds, toggleFavorite } = useShopData();
+  const { t } = useTranslation();
+  const { colors, fonts, space, radii } = useTheme();
+  const insets = useSafeAreaInsets();
+  const sellerPress = usePress();
+  const heartPress = usePress();
+
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const [galleryWidth, setGalleryWidth] = useState(0);
+  const [priceSheetOpen, setPriceSheetOpen] = useState(false);
+  const [priceInput, setPriceInput] = useState('');
 
   useEffect(() => {
-    setSelectedPhotoIndex(0);
-    setShowPriceNegotiateModal(false);
-    if (visible && product && currentUser) {
-      api.getFavorites(currentUser.id)
-        .then((favs) => {
-          setIsFavorite(favs.some((f: any) => f.id === product.id));
-        })
-        .catch(() => {});
-    } else {
-      setIsFavorite(false);
-    }
-  }, [visible, product?.id, currentUser]);
+    setPhotoIndex(0);
+    setPriceSheetOpen(false);
+  }, [visible, product?.id]);
 
-  const handleToggleFavorite = async () => {
+  if (!visible || !product) return null;
+
+  const images = (product.images ?? []).filter(Boolean);
+  const isOwn = !!currentUser && currentUser.id === product.sellerId;
+  const isFavorite = favoriteProductIds.includes(product.id);
+  const seller = product.seller;
+
+  const handleFavorite = () => {
     if (!currentUser) {
       onRequireAuth?.();
       return;
     }
-    if (!product) return;
-    try {
-      const res = await api.toggleFavorite(currentUser.id, product.id);
-      setIsFavorite(res.isFavorite);
-    } catch (err: any) {
-      console.error('Favorite toggle error:', err);
-    }
+    toggleFavorite(product.id);
   };
 
-  if (!product) return null;
-
-  const images = product.images?.length > 0 ? product.images : ['https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600'];
-  const safePhotoIndex = selectedPhotoIndex < images.length ? selectedPhotoIndex : 0;
-
-  const handleStartTradeClick = () => {
+  const handleBuy = () => {
     if (!currentUser) {
       onRequireAuth?.();
       return;
     }
-    if (currentUser.id === product.sellerId) {
-      Alert.alert('Eslatma', 'Bu sizning o\'z e\'loningiz.');
+    if (isOwn) {
+      Alert.alert(t.pdOwnTitle, t.pdOwnMessage);
       return;
     }
-    setNegotiatedPriceInput(String(Math.round(product.price)));
-    setShowPriceNegotiateModal(true);
+    setPriceInput(String(Math.round(product.price)));
+    setPriceSheetOpen(true);
   };
 
-  const handleConfirmStartTrade = () => {
-    const cleaned = negotiatedPriceInput.replace(/[^\d.]/g, '');
-    const parsed = parseFloat(cleaned);
+  const handleConfirm = () => {
+    const parsed = parseFloat(priceInput.replace(/[^\d.]/g, ''));
     const finalPrice = !isNaN(parsed) && parsed > 0 ? parsed : product.price;
-    setShowPriceNegotiateModal(false);
+    setPriceSheetOpen(false);
     onStartTrade(product, finalPrice);
   };
 
-  const handleCallSeller = () => {
-    if (product.seller.phoneNumber) {
-      Linking.openURL(`tel:${product.seller.phoneNumber}`).catch(() => {
-        Alert.alert('Sotuvchi Telefoni', product.seller.phoneNumber || '');
-      });
-    } else {
-      Alert.alert('Maxfiy', 'Sotuvchi telefon raqamini yashirgan. Iltimos, xavfsiz chat orqali yozishing.');
+  const handleCall = () => {
+    const phone = seller?.phoneNumber;
+    if (!phone) {
+      Alert.alert(t.pdContactHiddenTitle, t.pdPhoneHidden);
+      return;
     }
+    Linking.openURL(`tel:${phone}`).catch(() => Alert.alert(t.pdCall, phone));
   };
 
-  const handleEmailSeller = () => {
-    if (product.seller.email) {
-      Linking.openURL(`mailto:${product.seller.email}?subject=Question about ${product.title}`).catch(() => {
-        Alert.alert('Sotuvchi Emaili', product.seller.email || '');
-      });
-    } else {
-      Alert.alert('Maxfiy', 'Sotuvchi email manzilini yashirgan. Iltimos, xavfsiz chat orqali yozishing.');
+  const handleEmail = () => {
+    const email = seller?.email;
+    if (!email) {
+      Alert.alert(t.pdContactHiddenTitle, t.pdEmailHidden);
+      return;
     }
+    Linking.openURL(`mailto:${email}?subject=${encodeURIComponent(product.title)}`).catch(() =>
+      Alert.alert(t.pdEmail, email),
+    );
   };
+
+  const onGalleryScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!galleryWidth) return;
+    setPhotoIndex(Math.round(e.nativeEvent.contentOffset.x / galleryWidth));
+  };
+
+  const place = [product.itemCity?.name, product.itemDistrict?.name, product.itemRegion?.name]
+    .filter(Boolean)
+    .join(', ');
+  const condition = product.productType === 'ONLINE' ? t.pdOnlineProduct : conditionLabel(t, product.condition);
+  const scope = scopeLabel(t, product);
+  const payer = payerLabel(t, product.deliveryPayer);
+  const methods = (product.deliveryMethods ?? [])
+    .map((m) => (METHOD_KEYS[m] ? (t[METHOD_KEYS[m]] as string) : null))
+    .filter(Boolean)
+    .join(' · ');
+
+  const sinceYear = seller?.createdAt ? new Date(seller.createdAt).getFullYear() : null;
+  const sellerMeta = [
+    t.cardSalesCount.replace('{n}', String(seller?.successfulSalesCount ?? 0)),
+    sinceYear ? t.pdMemberSince.replace('{y}', String(sinceYear)) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const showPhone = product.showPhone !== false && !!seller?.phoneNumber;
+  const showEmail = product.showEmail !== false && !!seller?.email;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
+    <Modal visible animationType="slide" transparent={false} onRequestClose={onClose}>
       <WebModalFrame>
-      <View style={styles.container}>
-        {/* Top Navbar */}
-        <View style={styles.navBar}>
-          <TouchableOpacity onPress={onClose} style={styles.navButton}>
-            <Ionicons name="arrow-back" size={24} color={THEME.colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.navTitle} numberOfLines={1}>
-            {product.category}
-          </Text>
-          <TouchableOpacity onPress={handleToggleFavorite} style={styles.navButton}>
-            <Ionicons
-              name={isFavorite ? 'heart' : 'heart-outline'}
-              size={24}
-              color={isFavorite ? THEME.colors.alertRed : THEME.colors.textPrimary}
-            />
-          </TouchableOpacity>
-        </View>
-
-        <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
-          {/* Main Photo Gallery */}
-          <View style={styles.imageGallery}>
-            <Image source={{ uri: images[safePhotoIndex] }} style={styles.mainImage} resizeMode="cover" />
-            <View style={styles.photoPagingBadge}>
-              <Text style={styles.photoPagingText}>
-                {safePhotoIndex + 1} / {images.length}
-              </Text>
-            </View>
-          </View>
-
-          {/* Photo Thumbnails */}
-          {images.length > 1 && (
-            <ScrollView horizontal style={styles.thumbStrip} showsHorizontalScrollIndicator={false}>
-              {images.map((img, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  onPress={() => setSelectedPhotoIndex(idx)}
-                  style={[styles.thumbBox, selectedPhotoIndex === idx && styles.thumbBoxActive]}
-                >
-                  <Image source={{ uri: img }} style={styles.thumbImage} />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-
-          {/* Price & Title Card */}
-          <View style={styles.detailsCard}>
-            <View style={styles.priceContainer}>
-              <View style={styles.priceStack}>
-                <Text style={styles.priceInteger}>{formatPrice(product.price)}</Text>
-              </View>
-              <View style={styles.pricingTag}>
-                <Text style={styles.pricingTagText}>
-                  {product.pricingType === 'NEGOTIABLE'
-                    ? 'Negotiable Price'
-                    : product.pricingType === 'TRADE_SWAP'
-                    ? 'Trade / Swap Allowed'
-                    : 'Fixed Price'}
-                </Text>
-              </View>
-            </View>
-
-            <Text style={styles.title}>{product.title}</Text>
-
-            {/* Condition & Product Type Pills */}
-            <View style={styles.badgeRow}>
-              {product.productType === 'ONLINE' ? (
-                <View style={[styles.pill, styles.pillOnline]}>
-                  <Ionicons name="cloud-outline" size={12} color="#2563EB" />
-                  <Text style={styles.pillOnlineText}>Online Product / Digital Delivery</Text>
-                </View>
-              ) : (
-                <View style={[styles.pill, styles.pillPhysical]}>
-                  <Ionicons name="cube-outline" size={12} color={THEME.colors.primary} />
-                  <Text style={styles.pillPhysicalText}>
-                    Condition: {product.condition ? product.condition.replace('_', ' ') : 'Used'}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </View>
-
-          {/* Seller Trust Profile */}
-          <TouchableOpacity
-            style={styles.detailsCard}
-            activeOpacity={0.85}
-            onPress={() => onOpenSellerProfile?.(product.sellerId)}
-          >
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <Text style={[styles.sectionHeading, { marginBottom: 0 }]}>Sotuvchi Ishonchliligi</Text>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: THEME.colors.primary }}>Profilni ko'rish →</Text>
-            </View>
-            <View style={styles.sellerHeader}>
-              <Image
-                source={{
-                  uri:
-                    product.seller.avatarUrl ||
-                    'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120',
-                }}
-                style={styles.sellerAvatar}
-              />
-              <View style={styles.sellerInfo}>
-                <View style={styles.sellerNameRow}>
-                  <Text style={styles.sellerName}>{product.seller.fullName}</Text>
-                  {product.seller.isPhoneVerified && (
-                    <View style={styles.verifiedBadge}>
-                      <Image
-                        source={require('../../assets/logo-mark.png')}
-                        style={{ width: 12, height: 15, marginRight: 4 }}
-                        resizeMode="contain"
-                      />
-                      <Text style={styles.verifiedText}>Trusttag Verified</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.sellerStats}>
-                  🛡️ {product.seller.successfulSalesCount} Muvaffaqiyatli Trusttag Savdolar
-                </Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          {/* Delivery & Reach Breakdown */}
-          <View style={styles.detailsCard}>
-            <Text style={styles.sectionHeading}>Yetkazib Berish va Joylashuv</Text>
-            <View style={styles.deliveryBlock}>
-              {(product.itemRegion || product.itemCity) && (
-                <View style={styles.deliveryRow}>
-                  <Ionicons name="pin-outline" size={18} color={THEME.colors.primary} />
-                  <View style={styles.deliveryTextCol}>
-                    <Text style={styles.deliverySublabel}>Mahsulot joylashuvi</Text>
-                    <Text style={styles.deliveryMainText}>
-                      {[product.itemRegion?.name, product.itemDistrict?.name, product.itemCity?.name]
-                        .filter(Boolean)
-                        .join(' • ')}
-                    </Text>
-                  </View>
-                </View>
-              )}
-              <View style={styles.deliveryRow}>
-                <Ionicons name="location-outline" size={18} color={THEME.colors.primary} />
-                <View style={styles.deliveryTextCol}>
-                  <Text style={styles.deliverySublabel}>Yetkazib berish qamrovi</Text>
-                  <Text style={styles.deliveryMainText}>
-                    {product.deliveryScope === 'WHOLE_COUNTRY'
-                      ? '🚀 Butun O\'zbekiston bo\'ylab'
-                      : product.deliveryScope === 'ONLINE_ONLY'
-                      ? '⚡ Raqamli mahsulot: Hamma joyda mavjud'
-                      : product.deliveryReach && product.deliveryReach.length > 0
-                      ? `📍 ${product.deliveryReach
-                          .map((r) => r.city?.name || r.district?.name || r.region?.name)
-                          .filter(Boolean)
-                          .join(', ')}`
-                      : '📍 Tanlangan hududlar bo\'yicha'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.deliveryRow}>
-                <Ionicons name="car-outline" size={18} color={THEME.colors.primary} />
-                <View style={styles.deliveryTextCol}>
-                  <Text style={styles.deliverySublabel}>Handover Method</Text>
-                  <Text style={styles.deliveryMainText}>
-                    {product.deliveryMethods?.join(' • ') || 'In-Person Meetup / Courier'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.deliveryRow}>
-                <Ionicons name="wallet-outline" size={18} color={THEME.colors.primary} />
-                <View style={styles.deliveryTextCol}>
-                  <Text style={styles.deliverySublabel}>Delivery Fee</Text>
-                  <Text style={styles.deliveryMainText}>
-                    {product.deliveryPayer === 'FREE_DELIVERY'
-                      ? 'Free Delivery by Seller'
-                      : product.deliveryPayer === 'BUYER_PAYS'
-                      ? 'Buyer Pays Delivery'
-                      : 'Negotiable in Chat'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </View>
-
-          {/* Description */}
-          <View style={styles.detailsCard}>
-            <Text style={styles.sectionHeading}>Product Description</Text>
-            <Text style={styles.descriptionText}>{product.description}</Text>
-          </View>
-
-          <View style={{ height: 100 }} />
-        </ScrollView>
-
-        {/* Bottom Contact & Safe Trade Action Dock */}
-        <View style={styles.bottomDock}>
-          <View style={styles.directContactActions}>
-            <TouchableOpacity style={styles.contactIconBtn} onPress={handleCallSeller}>
-              <Ionicons name="call-outline" size={20} color={THEME.colors.textPrimary} />
-              <Text style={styles.contactBtnLabel}>Call</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.contactIconBtn} onPress={handleEmailSeller}>
-              <Ionicons name="mail-outline" size={20} color={THEME.colors.textPrimary} />
-              <Text style={styles.contactBtnLabel}>Email</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Start Safe Trade Button */}
-          <TouchableOpacity
+        <View style={[styles.flex, { backgroundColor: colors.paper }]}>
+          {/* Top bar */}
+          <View
             style={[
-              styles.startTradeBtn,
-              currentUser?.id === product.sellerId && { backgroundColor: '#64748B' },
+              styles.topBar,
+              { paddingTop: insets.top + space.xs, paddingHorizontal: space.sm, backgroundColor: colors.paper },
             ]}
-            onPress={handleStartTradeClick}
           >
-            <Ionicons name="shield-checkmark" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-            <View>
-              <Text style={styles.startTradeTitle}>
-                {currentUser?.id === product.sellerId ? 'Sizning E\'loningiz' : 'Chat & Xavfsiz Savdo'}
-              </Text>
-              <Text style={styles.startTradeSubtitle}>Markaziy Bank Kafolati</Text>
+            <IconButton icon="arrow-left" accessibilityLabel={t.uiClose} onPress={onClose} />
+            <Pressable
+              onPress={handleFavorite}
+              onPressIn={heartPress.onPressIn}
+              onPressOut={heartPress.onPressOut}
+              accessibilityRole="button"
+              accessibilityLabel={isFavorite ? t.favRemove : t.favAdd}
+              accessibilityState={{ selected: isFavorite }}
+              style={styles.heartHit}
+            >
+              <Animated.View
+                style={[
+                  styles.heartDisc,
+                  isFavorite
+                    ? { backgroundColor: colors.ink }
+                    : { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
+                  heartPress.animatedStyle,
+                ]}
+              >
+                <Icon
+                  name="heart"
+                  size={18}
+                  color={isFavorite ? colors.onInk : colors.ink}
+                  strokeWidth={isFavorite ? 2.4 : 1.8}
+                />
+              </Animated.View>
+            </Pressable>
+          </View>
+
+          <ScrollView style={styles.flex} contentContainerStyle={{ paddingBottom: space.xxxl }} showsVerticalScrollIndicator={false}>
+            {/* Gallery: full-bleed, swipeable */}
+            <View onLayout={(e) => setGalleryWidth(e.nativeEvent.layout.width)} style={styles.gallery}>
+              {images.length === 0 ? (
+                <View style={[styles.galleryEmpty, { backgroundColor: colors.surface }]}>
+                  <Icon name="image" size={40} color={colors.muted} />
+                </View>
+              ) : galleryWidth > 0 ? (
+                <ScrollView
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  onMomentumScrollEnd={onGalleryScrollEnd}
+                  onScroll={onGalleryScrollEnd}
+                  scrollEventThrottle={64}
+                  accessibilityLabel={t.pdPhotoCount
+                    .replace('{i}', String(photoIndex + 1))
+                    .replace('{n}', String(images.length))}
+                >
+                  {images.map((uri, i) => (
+                    <Image
+                      key={`${uri}-${i}`}
+                      source={{ uri }}
+                      style={{ width: galleryWidth, height: '100%', backgroundColor: colors.surface }}
+                      contentFit="cover"
+                      transition={motion.imageFade}
+                    />
+                  ))}
+                </ScrollView>
+              ) : null}
+              {images.length > 1 ? (
+                <View style={[styles.indicator, { left: space.lg, right: space.lg, bottom: space.md, gap: space.xs }]}>
+                  {images.map((_, i) => (
+                    <View
+                      key={i}
+                      style={[
+                        styles.indicatorSeg,
+                        { backgroundColor: i === photoIndex ? colors.onInk : 'rgba(255,255,255,0.45)' },
+                      ]}
+                    />
+                  ))}
+                </View>
+              ) : null}
             </View>
-          </TouchableOpacity>
+
+            {/* Price + title */}
+            <View style={{ paddingHorizontal: space.lg, paddingTop: space.xl, gap: space.xs }}>
+              <View style={[styles.priceRow, { gap: space.sm }]}>
+                <Text
+                  style={{ fontFamily: fonts.bodyBold, fontSize: 28, lineHeight: 34, fontVariant: ['tabular-nums'] }}
+                  accessibilityLabel={`${formatUzs(product.price)} ${t.uiCurrency}`}
+                >
+                  {formatUzs(product.price)}
+                  <Text style={{ fontFamily: fonts.bodyMedium, fontSize: 18 }}>{` ${t.uiCurrency}`}</Text>
+                </Text>
+                <Text variant="small" tone="muted">{pricingLabel(t, product.pricingType)}</Text>
+              </View>
+              <Text style={{ fontFamily: fonts.bodySemiBold, fontSize: 20, lineHeight: 26, color: colors.ink }}>
+                {product.title}
+              </Text>
+            </View>
+
+            {/* Trust row: who you are buying from */}
+            {seller ? (
+              <Pressable
+                onPress={() => onOpenSellerProfile?.(product.sellerId)}
+                onPressIn={sellerPress.onPressIn}
+                onPressOut={sellerPress.onPressOut}
+                disabled={!onOpenSellerProfile}
+                accessibilityRole="button"
+                accessibilityLabel={`${seller.fullName}. ${sellerMeta}`}
+                style={{ marginTop: space.xl, marginHorizontal: space.lg }}
+              >
+                <Animated.View
+                  style={[
+                    styles.trustRow,
+                    {
+                      gap: space.md,
+                      padding: space.md,
+                      borderRadius: radii.lg,
+                      backgroundColor: colors.surface,
+                      borderColor: colors.line,
+                    },
+                    sellerPress.animatedStyle,
+                  ]}
+                >
+                  <Avatar name={seller.fullName} uri={seller.avatarUrl} size={44} />
+                  <View style={styles.flex}>
+                    <View style={[styles.nameRow, { gap: space.xs }]}>
+                      <Text variant="bodyStrong" numberOfLines={1} style={styles.shrink}>
+                        {seller.fullName || t.cardSellerFallback}
+                      </Text>
+                      {seller.isPhoneVerified ? (
+                        <Icon name="check-circle" size={16} color={colors.success} accessibilityLabel={t.spVerified} />
+                      ) : null}
+                    </View>
+                    <Text variant="small" tone="muted" numberOfLines={1}>{sellerMeta}</Text>
+                  </View>
+                  <Icon name="chevron-right" size={20} color={colors.muted} />
+                </Animated.View>
+              </Pressable>
+            ) : null}
+
+            {/* Facts */}
+            <View style={{ paddingHorizontal: space.lg, marginTop: space.xl, gap: space.md }}>
+              {condition ? <FactLine icon={product.productType === 'ONLINE' ? 'globe' : 'tag'} text={condition} /> : null}
+              {place ? <FactLine icon="pin" text={place} /> : null}
+            </View>
+
+            {/* Description */}
+            {product.description ? (
+              <View style={{ paddingHorizontal: space.lg, marginTop: space.xxl, gap: space.sm }}>
+                <Text variant="label" tone="muted">{t.pdDescription}</Text>
+                <Text variant="body">{product.description}</Text>
+              </View>
+            ) : null}
+
+            {/* Delivery */}
+            {scope || methods || payer ? (
+              <View style={{ paddingHorizontal: space.lg, marginTop: space.xxl, gap: space.md }}>
+                <Text variant="label" tone="muted">{t.pdDelivery}</Text>
+                {scope ? <FactLine icon="truck" text={scope} /> : null}
+                {methods ? <FactLine icon="package" text={methods} /> : null}
+                {payer ? <FactLine icon="banknote" text={payer} /> : null}
+              </View>
+            ) : null}
+
+            {/* Contact */}
+            {!isOwn && (showPhone || showEmail) ? (
+              <View style={[styles.contactRow, { paddingHorizontal: space.lg, marginTop: space.xl, gap: space.sm }]}>
+                {showPhone ? <Button label={t.pdCall} icon="phone" variant="quiet" size="sm" onPress={handleCall} /> : null}
+                {showEmail ? <Button label={t.pdEmail} icon="mail" variant="quiet" size="sm" onPress={handleEmail} /> : null}
+              </View>
+            ) : null}
+          </ScrollView>
+
+          {/* Sticky buy bar */}
+          <View
+            style={[
+              styles.buyBar,
+              {
+                backgroundColor: colors.surface,
+                borderTopColor: colors.line,
+                paddingHorizontal: space.lg,
+                paddingTop: space.md,
+                paddingBottom: Math.max(insets.bottom, space.md),
+                gap: space.sm,
+              },
+            ]}
+          >
+            <View style={[styles.buyRow, { gap: space.md }]}>
+              <Money amount={product.price} size="sm" animate={false} style={styles.shrink} />
+              {isOwn ? (
+                <Button label={t.pdOwnListing} variant="secondary" disabled onPress={handleBuy} />
+              ) : (
+                <Button label={t.pdBuySafe} icon="shield" variant="primary" onPress={handleBuy} />
+              )}
+            </View>
+            {!isOwn ? (
+              <View style={[styles.holdNote, { gap: space.xs }]}>
+                <Icon name="lock" size={14} color={colors.muted} />
+                <Text variant="small" tone="muted" style={styles.shrink}>{t.pdHoldNote}</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
 
-        {/* Negotiated Price Confirmation Modal */}
-        <Modal
-          visible={showPriceNegotiateModal}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setShowPriceNegotiateModal(false)}
-        >
-          <View style={styles.priceModalOverlay}>
-            <View style={styles.priceModalBox}>
-              <Text style={styles.priceModalTitle}>Xavfsiz Savdoni Boshlash</Text>
-              <Text style={styles.priceModalDesc}>
-                Kelishilgan narxni kiriting (yoki sotuvchi bilan chatda kelishib, keyin o'zgartirishingiz mumkin):
-              </Text>
-
-              <View style={styles.priceInputBox}>
-                <TextInput
-                  style={styles.priceInputVal}
-                  value={negotiatedPriceInput}
-                  onChangeText={setNegotiatedPriceInput}
-                  keyboardType="numeric"
-                  placeholder={String(Math.round(product.price))}
-                />
-                <Text style={styles.priceInputCurrency}>so'm</Text>
-              </View>
-
-              <View style={styles.priceModalBtns}>
-                <TouchableOpacity
-                  style={styles.priceCancelBtn}
-                  onPress={() => setShowPriceNegotiateModal(false)}
-                >
-                  <Text style={styles.priceCancelText}>Bekor qilish</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.priceConfirmBtn}
-                  onPress={handleConfirmStartTrade}
-                >
-                  <Text style={styles.priceConfirmText}>Suhbatni Boshlash</Text>
-                </TouchableOpacity>
-              </View>
+        <Sheet visible={priceSheetOpen} onClose={() => setPriceSheetOpen(false)} title={t.pdPriceTitle}>
+          <View style={{ gap: space.lg, paddingTop: space.sm }}>
+            <Text variant="body" tone="muted">{t.pdPriceDesc}</Text>
+            <Input
+              label={t.pdPriceLabel}
+              value={priceInput}
+              onChangeText={setPriceInput}
+              keyboardType="numeric"
+              trailing={<Text variant="label" tone="muted">{t.uiCurrency}</Text>}
+              autoFocus
+            />
+            <View style={[styles.sheetButtons, { gap: space.sm }]}>
+              <Button label={t.pdCancel} variant="secondary" onPress={() => setPriceSheetOpen(false)} style={styles.flex} />
+              <Button label={t.pdConfirm} variant="primary" onPress={handleConfirm} style={styles.flex} />
             </View>
           </View>
-        </Modal>
-      </View>
+        </Sheet>
       </WebModalFrame>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: THEME.colors.canvasBg,
-  },
-  navBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.colors.borderSubtle,
-  },
-  navButton: {
-    padding: 6,
-  },
-  navTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: THEME.colors.textPrimary,
-  },
-  scrollArea: {
-    flex: 1,
-  },
-  imageGallery: {
-    width: '100%',
-    height: 340,
-    backgroundColor: '#000',
-    position: 'relative',
-  },
-  mainImage: {
-    width: '100%',
-    height: '100%',
-  },
-  photoPagingBadge: {
-    position: 'absolute',
-    bottom: 12,
-    right: 12,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: THEME.borderRadius.pill,
-  },
-  photoPagingText: {
-    color: '#FFF',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  thumbStrip: {
-    backgroundColor: '#FFFFFF',
-    padding: 10,
-  },
-  thumbBox: {
-    width: 60,
-    height: 60,
-    borderRadius: THEME.borderRadius.sm,
-    marginRight: 8,
-    borderWidth: 1.5,
-    borderColor: 'transparent',
-    overflow: 'hidden',
-  },
-  thumbBoxActive: {
-    borderColor: THEME.colors.primary,
-  },
-  thumbImage: {
-    width: '100%',
-    height: '100%',
-  },
-  detailsCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    marginTop: 10,
-    ...THEME.shadows.card,
-  },
-  priceContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  priceStack: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  currencySymbol: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: THEME.colors.primary,
-    marginRight: 2,
-  },
-  priceInteger: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: THEME.colors.primary,
-    letterSpacing: -0.5,
-  },
-  priceDecimal: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: THEME.colors.primary,
-  },
-  pricingTag: {
-    backgroundColor: THEME.colors.primaryTint,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: THEME.borderRadius.xs,
-  },
-  pricingTagText: {
-    color: THEME.colors.primary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: THEME.colors.textPrimary,
-    lineHeight: 24,
-    marginBottom: 10,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: THEME.borderRadius.xs,
-    gap: 4,
-  },
-  pillOnline: {
-    backgroundColor: '#EFF6FF',
-  },
-  pillOnlineText: {
-    color: '#2563EB',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  pillPhysical: {
-    backgroundColor: THEME.colors.primaryTint,
-  },
-  pillPhysicalText: {
-    color: THEME.colors.primary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  sectionHeading: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-    marginBottom: 12,
-  },
-  sellerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sellerAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    marginRight: 12,
-  },
-  sellerInfo: {
-    flex: 1,
-  },
-  sellerNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  sellerName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: THEME.colors.textPrimary,
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.colors.safeGreenLight,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: THEME.borderRadius.xs,
-    gap: 2,
-  },
-  verifiedText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: THEME.colors.safeGreen,
-  },
-  sellerStats: {
-    fontSize: 12,
-    color: THEME.colors.textSecondary,
-    marginTop: 4,
-  },
-  deliveryBlock: {
-    gap: 12,
-  },
-  deliveryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  deliveryTextCol: {
-    flex: 1,
-  },
-  deliverySublabel: {
-    fontSize: 11,
-    color: THEME.colors.textSecondary,
-  },
-  deliveryMainText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: THEME.colors.textPrimary,
-  },
-  descriptionText: {
-    fontSize: 14,
-    color: THEME.colors.textSecondary,
-    lineHeight: 22,
-  },
-  bottomDock: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: THEME.colors.borderSubtle,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 24,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    ...THEME.shadows.float,
-  },
-  directContactActions: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  contactIconBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  contactBtnLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: THEME.colors.textSecondary,
-    marginTop: 2,
-  },
-  startTradeBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: THEME.borderRadius.pill,
-    backgroundColor: THEME.colors.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  startTradeTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  startTradeSubtitle: {
-    color: '#FFE2D6',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  priceModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  priceModalBox: {
-    width: '100%',
-    maxWidth: 360,
-    backgroundColor: '#FFFFFF',
-    borderRadius: THEME.borderRadius.lg,
-    padding: 20,
-    ...THEME.shadows.float,
-  },
-  priceModalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-    marginBottom: 6,
-  },
-  priceModalDesc: {
-    fontSize: 13,
-    color: THEME.colors.textSecondary,
-    lineHeight: 18,
-    marginBottom: 16,
-  },
-  priceInputBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: THEME.colors.canvasBg,
-    borderRadius: THEME.borderRadius.md,
-    borderWidth: 1.5,
-    borderColor: THEME.colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 20,
-  },
-  priceInputCurrency: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: THEME.colors.primary,
-    marginLeft: 6,
-  },
-  priceInputVal: {
-    flex: 1,
-    fontSize: 24,
-    fontWeight: '900',
-    color: THEME.colors.primary,
-    textAlign: 'center',
-  },
-  priceModalBtns: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  priceCancelBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: THEME.borderRadius.md,
-    backgroundColor: THEME.colors.canvasBg,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  priceCancelText: {
-    color: THEME.colors.textSecondary,
-    fontWeight: '700',
-  },
-  priceConfirmBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: THEME.borderRadius.md,
-    backgroundColor: THEME.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  priceConfirmText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
+  flex: { flex: 1 },
+  shrink: { flexShrink: 1 },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heartHit: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  heartDisc: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  gallery: { width: '100%', aspectRatio: 1, maxHeight: 520 },
+  galleryEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  indicator: { position: 'absolute', flexDirection: 'row' },
+  indicatorSeg: { flex: 1, height: 2, borderRadius: 1 },
+  priceRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap' },
+  trustRow: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth },
+  nameRow: { flexDirection: 'row', alignItems: 'center' },
+  factLine: { flexDirection: 'row', alignItems: 'flex-start' },
+  contactRow: { flexDirection: 'row', flexWrap: 'wrap' },
+  buyBar: { borderTopWidth: StyleSheet.hairlineWidth },
+  buyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  holdNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  sheetButtons: { flexDirection: 'row' },
 });
-
