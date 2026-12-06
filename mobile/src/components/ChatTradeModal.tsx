@@ -34,6 +34,7 @@ import { Avatar, Button, IconButton, Input, Money, Sheet, Skeleton, Text } from 
 import { ReviewModal } from './ReviewModal';
 import { PaymentModal } from './PaymentModal';
 import { WebModalFrame } from './WebModalFrame';
+import { MINUTE, formatTimeLeft } from '../utils/countdown';
 
 interface ChatTradeModalProps {
   tradeId: string | null;
@@ -50,9 +51,6 @@ type Strings = ReturnType<typeof useTranslation>['t'];
 // The panel collapses once the reader scrolls this far up from the newest message.
 const COLLAPSE_AT = 160;
 const EXPAND_AT = 60;
-const MINUTE = 60 * 1000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 function haptic(kind: HapticKind) {
   if (Platform.OS === 'web') return;
@@ -302,18 +300,8 @@ export const ChatTradeModal: React.FC<ChatTradeModalProps> = ({
 
   const countdown = useMemo(() => {
     if (!trade?.autoReleaseAt) return null;
-    const left = new Date(trade.autoReleaseAt).getTime() - now;
-    if (left <= 0) return t.trReleasingSoon;
-    const d = Math.floor(left / DAY);
-    const h = Math.floor((left % DAY) / HOUR);
-    const m = Math.max(1, Math.floor((left % HOUR) / MINUTE));
-    const part = (tpl: string, n: number) => tpl.replace('{n}', String(n));
-    const time =
-      d > 0
-        ? `${part(t.trDays, d)} ${part(t.trHours, h)}`
-        : h > 0
-          ? `${part(t.trHours, h)} ${part(t.trMinutes, m)}`
-          : part(t.trMinutes, m);
+    const time = formatTimeLeft(trade.autoReleaseAt, now, t);
+    if (!time) return t.trReleasingSoon;
     return t.trCountdown.replace('{time}', time);
   }, [trade?.autoReleaseAt, now, t]);
 

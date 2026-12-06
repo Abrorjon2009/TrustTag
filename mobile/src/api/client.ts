@@ -329,6 +329,10 @@ export const api = {
       body: JSON.stringify({ amount, bankCardNumber }),
     }),
 
+  // Which ways to add money are switched on (no auth needed).
+  getPaymentMethods: () =>
+    request<{ wallet: boolean; payme: boolean; click: boolean; sandboxTopup: boolean }>('/payments/methods'),
+
   // Users
   getUsers: () => request<any[]>('/users'),
 

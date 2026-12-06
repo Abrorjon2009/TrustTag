@@ -25,6 +25,7 @@ import { useShopData } from '../context/ShopDataContext';
 import { useAppModals } from '../context/AppModalsContext';
 import { useTranslation } from '../locales/i18n';
 import type { Product, TradeSession } from '../types';
+import { formatWhen } from '../utils/time';
 
 type Translations = ReturnType<typeof useTranslation>['t'];
 
@@ -35,7 +36,6 @@ type Row =
 
 const FINISHED = new Set(['COMPLETED', 'CANCELLED_WITHDRAWN']);
 const THUMB = 56;
-const DATE_LOCALE: Record<string, string> = { uz: 'uz-UZ', ru: 'ru-RU', en: 'en-US' };
 
 /** One word for where a trade stands, coloured by what it means for the money. */
 function stageOf(trade: TradeSession, t: Translations): { label: string; tone: TextTone } {
@@ -69,17 +69,6 @@ function productStatusOf(status: Product['status'], t: Translations): { label: s
 /** Last activity: the newest message, else the trade's own update time. */
 function lastActivity(trade: TradeSession): string {
   return trade.chatMessages?.[0]?.createdAt ?? trade.updatedAt ?? trade.createdAt ?? '';
-}
-
-/** Today → 14:05, otherwise → 3 dek. */
-function formatWhen(iso: string, lang: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-  if (sameDay) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return d.toLocaleDateString(DATE_LOCALE[lang], { day: 'numeric', month: 'short' });
 }
 
 /** Staggered rise for the first rows; plain beyond that or under reduced motion. */

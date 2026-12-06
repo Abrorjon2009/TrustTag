@@ -11,7 +11,6 @@ import { useTranslation } from '../locales/i18n';
 import { LocationPickerModal } from '../components/LocationPickerModal';
 import { AddProductModal } from '../components/AddProductModal';
 import { ReportModal } from '../components/ReportModal';
-import { WalletModal } from '../components/WalletModal';
 import { AdminDisputeModal } from '../components/AdminDisputeModal';
 import { NotificationModal } from '../components/NotificationModal';
 import { AuthModal } from '../components/AuthModal';
@@ -49,7 +48,6 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const { refreshInbox } = useInbox();
 
   const [authVisible, setAuthVisible] = useState(false);
-  const [walletVisible, setWalletVisible] = useState(false);
   const [addProductVisible, setAddProductVisible] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [locationVisible, setLocationVisible] = useState(false);
@@ -60,7 +58,7 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const productCache = useRef(new Map<string, Product>());
 
   const openAuth = useCallback(() => setAuthVisible(true), []);
-  const openWallet = useCallback(() => setWalletVisible(true), []);
+  const openWallet = useCallback(() => router.navigate('/wallet'), []);
   const openAddProduct = useCallback((p?: Product) => {
     setEditingProduct(p ?? null);
     setAddProductVisible(true);
@@ -159,8 +157,6 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
         onClose={() => setReportTradeId(null)}
         onReportFiled={fetchUserTrades}
       />
-
-      <WalletModal visible={walletVisible} onClose={() => setWalletVisible(false)} />
 
       <AdminDisputeModal visible={adminVisible} onClose={() => setAdminVisible(false)} />
 

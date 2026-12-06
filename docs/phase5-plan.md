@@ -27,7 +27,7 @@ Checks for every sub-phase:
 | 5.5 | Product detail + seller profile | ✅ |
 | 5.6 | Trade room (plum panel + chat) | ✅ |
 | 5.7 | Savdolarim inbox | ✅ |
-| 5.8 | Wallet ("the vault") | ☐ |
+| 5.8 | Wallet ("the vault") | ✅ |
 | 5.9 | Sell flow | ☐ |
 | 5.10 | Profile + my listings | ☐ |
 | 5.11 | Notifications | ☐ |
@@ -315,6 +315,15 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Ledger timeline (idea 5): group by day (Bugun / Kecha / `d MMM`), reusing or moving `formatWhen` from TradesScreen into utils. Dot colour: plum for ESCROW_LOCK and DISPUTE_FREEZE, success for credits, ink for debits. Amount is right-aligned with a `+`/`−` sign. One i18n sentence per txType (DEPOSIT_TOPUP, ESCROW_LOCK, ESCROW_RELEASE_PAYOUT, ESCROW_REFUND_WITHDRAWAL, CASH_OUT_REQUEST with the masked card, WELCOME_BONUS, DISPUTE_*), with a generic fallback.
 - Pull-to-refresh: `RefreshControl` (tint ink) as in TradesScreen. On refresh run `loadWallet()` + `refreshCurrentUser()` + `fetchUserTrades()`. Signed-out: EmptyState with a saffron button calling `openAuth`. Title pattern: Header with no title, then `Text variant="title"` in the body.
 - Commit: `feat(mobile): phase 5.8 wallet vault`
+
+**Hand-off from 5.8:**
+- `WalletScreen` is fully rewritten (no `screenStyles`): `Header` with no title + `Text variant="title"`, ScrollView (maxWidth 640) with `RefreshControl`, signed-out / skeleton / load-error EmptyStates, then `VaultCard` and a day-grouped `LedgerTimeline`. Refetch on focus (`useFocusEffect`) and on pull (wallet + current user + trades).
+- New components in `src/components/wallet/`: `VaultCard` (balance count-up, plum held layer that expands into `HeldTradesList`, muted frozen line, actions), `HeldTradesList`, `LedgerTimeline`, `WithdrawSheet`, `TopupSheet`. The held total is `buyerLockedTotal + sellerIncomingTotal`; held rows come from `userTrades` in `MONEY_IN_SAFE_HOLD` and open the trade room via `openTrade`. The ledger never shows `notes`.
+- Shared helpers extracted: `utils/time.ts` (`formatWhen`, `formatClock`, `dayKey`, `dayLabel`) and `utils/countdown.ts` (`formatTimeLeft`); ChatTradeModal and TradesScreen now import them. Reuse them in later sub-phases.
+- `api.getPaymentMethods()` added to client.ts. Top-up is shown only if `sandboxTopup || payme || click`; TopupSheet hands the amount to the existing `PaymentModal`.
+- Deviation: `WalletModal.tsx` is deleted and `AppModalsContext.openWallet` now does `router.navigate('/wallet')` (ProfileScreen still calls it).
+- i18n: removed all `ws*` keys and `wdErrorTitle`; added 40 `wl*` keys (uz/ru/en). `Money` has no `plumSoft` tone, so use `onPlum` on plum surfaces.
+- Left for 5.13: `PaymentModal` still uses `Alert.alert` for success/errors (no-op on web). Left for 5.14: dead `openWallet*` styles in `screenStyles.ts`.
 
 ### 5.9 Sell flow (`AddProductModal`, sell tab)
 - Photo-first: step one is the photo picker (big tap area, reorder by long-press if cheap), then title/price/category/description/delivery on one scrolling form with a sticky live preview card (idea 9) on wide screens and a "Koʻrinishi" toggle on phones.

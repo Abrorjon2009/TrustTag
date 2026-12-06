@@ -161,6 +161,8 @@ export interface LedgerEntry {
   txType: string;
   idempotencyKey: string;
   notes?: string | null;
+  /** For CASH_OUT_REQUEST the server sends only a masked card, e.g. "**** 1234". */
+  externalTxId?: string | null;
   createdAt: string;
   isCredit: boolean;
 }
