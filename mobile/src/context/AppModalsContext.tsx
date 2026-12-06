@@ -24,7 +24,8 @@ import { EditProfileModal } from '../components/EditProfileModal';
 interface AppModalsContextValue {
   openAuth: () => void;
   openWallet: () => void;
-  openAddProduct: () => void;
+  /** Pass a product to open the form in edit mode. */
+  openAddProduct: (product?: Product) => void;
   openLocationPicker: () => void;
   openAdmin: () => void;
   openNotifications: () => void;
@@ -50,6 +51,7 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
   const [authVisible, setAuthVisible] = useState(false);
   const [walletVisible, setWalletVisible] = useState(false);
   const [addProductVisible, setAddProductVisible] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [locationVisible, setLocationVisible] = useState(false);
   const [adminVisible, setAdminVisible] = useState(false);
   const [notificationsVisible, setNotificationsVisible] = useState(false);
@@ -59,7 +61,10 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
 
   const openAuth = useCallback(() => setAuthVisible(true), []);
   const openWallet = useCallback(() => setWalletVisible(true), []);
-  const openAddProduct = useCallback(() => setAddProductVisible(true), []);
+  const openAddProduct = useCallback((p?: Product) => {
+    setEditingProduct(p ?? null);
+    setAddProductVisible(true);
+  }, []);
   const openLocationPicker = useCallback(() => setLocationVisible(true), []);
   const openAdmin = useCallback(() => setAdminVisible(true), []);
   const openNotifications = useCallback(() => setNotificationsVisible(true), []);
@@ -137,7 +142,11 @@ export function AppModalsProvider({ children }: { children: React.ReactNode }) {
 
       <AddProductModal
         visible={addProductVisible}
-        onClose={() => setAddProductVisible(false)}
+        editingProduct={editingProduct}
+        onClose={() => {
+          setAddProductVisible(false);
+          setEditingProduct(null);
+        }}
         onProductCreated={() => {
           notifyProductsChanged();
           fetchMyProducts();

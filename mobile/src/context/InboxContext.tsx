@@ -6,9 +6,9 @@ import { useShopData } from './ShopDataContext';
 import { TradeSession } from '../types';
 
 // One place for "what needs my attention": unread counts, trades waiting on
-// me and money on hold. Owns the app's single user socket (ChatTradeModal
-// keeps its own trade-room socket until 5.6). Feeds the tab badges, the bell
-// and the "Navbat sizda" action strip.
+// me and money on hold. Owns the app's single user socket. Feeds the tab
+// badges, the bell, the "Navbat sizda" action strip and the Savdolarim inbox
+// sections.
 
 export type AwaitingAction = 'pay' | 'ship' | 'confirm';
 

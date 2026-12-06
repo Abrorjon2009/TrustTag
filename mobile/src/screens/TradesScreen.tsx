@@ -1,29 +1,261 @@
-import React, { useState, useCallback } from 'react';
-import { Text, View, SafeAreaView, RefreshControl, TouchableOpacity, FlatList, Image } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Image } from 'expo-image';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
-import { formatPrice } from '../utils/formatters';
+import { Icon, motion, useTheme } from '../design';
 import { Header } from '../components/Header';
-import { ActionStrip } from '../components/ActionStrip';
-import { EmptyState } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Chip,
+  Divider,
+  EmptyState,
+  Money,
+  Screen,
+  Skeleton,
+  Text,
+  usePress,
+} from '../components/ui';
+import type { TextTone } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useTranslation } from '../locales/i18n';
+import { useInbox } from '../context/InboxContext';
 import { useShopData } from '../context/ShopDataContext';
 import { useAppModals } from '../context/AppModalsContext';
-import { styles } from './screenStyles';
+import { useTranslation } from '../locales/i18n';
+import type { Product, TradeSession } from '../types';
+
+type Translations = ReturnType<typeof useTranslation>['t'];
+
+type Row =
+  | { kind: 'section'; key: string; title: string; count?: number; collapsible?: boolean }
+  | { kind: 'trade'; key: string; trade: TradeSession }
+  | { kind: 'product'; key: string; product: Product; tradeCount: number; readyToShip: boolean };
+
+const FINISHED = new Set(['COMPLETED', 'CANCELLED_WITHDRAWN']);
+const THUMB = 56;
+const DATE_LOCALE: Record<string, string> = { uz: 'uz-UZ', ru: 'ru-RU', en: 'en-US' };
+
+/** One word for where a trade stands, coloured by what it means for the money. */
+function stageOf(trade: TradeSession, t: Translations): { label: string; tone: TextTone } {
+  switch (trade.status) {
+    case 'NEGOTIATING':
+      return { label: t.trNegTitle, tone: 'muted' };
+    case 'MONEY_IN_SAFE_HOLD':
+      return { label: trade.shippedAt ? t.trStepShipped : t.trCollapsedHeld, tone: 'plum' };
+    case 'COMPLETED':
+      return { label: t.trDoneTitle, tone: 'success' };
+    case 'UNDER_INVESTIGATION':
+      return { label: t.trDisputeTitle, tone: 'danger' };
+    default:
+      return { label: t.trCancelledTitle, tone: 'muted' };
+  }
+}
+
+function productStatusOf(status: Product['status'], t: Translations): { label: string; tone: TextTone } {
+  switch (status) {
+    case 'AVAILABLE':
+      return { label: t.tsStatusAvailable, tone: 'success' };
+    case 'RESERVED_IN_TRADE':
+      return { label: t.tsStatusReserved, tone: 'plum' };
+    case 'SOLD':
+      return { label: t.tsStatusSold, tone: 'muted' };
+    default:
+      return { label: t.tsStatusArchived, tone: 'muted' };
+  }
+}
+
+/** Last activity: the newest message, else the trade's own update time. */
+function lastActivity(trade: TradeSession): string {
+  return trade.chatMessages?.[0]?.createdAt ?? trade.updatedAt ?? trade.createdAt ?? '';
+}
+
+/** Today → 14:05, otherwise → 3 dek. */
+function formatWhen(iso: string, lang: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString(DATE_LOCALE[lang], { day: 'numeric', month: 'short' });
+}
+
+/** Staggered rise for the first rows; plain beyond that or under reduced motion. */
+function Enter({ index, reduceMotion, children }: { index: number; reduceMotion: boolean; children: React.ReactNode }) {
+  if (reduceMotion || index >= motion.listEnter.maxItems) return <>{children}</>;
+  return (
+    <Animated.View entering={FadeInDown.delay(index * motion.listEnter.stagger).duration(motion.duration.base)}>
+      {children}
+    </Animated.View>
+  );
+}
+
+function Thumb({ uri }: { uri?: string }) {
+  const { colors, radii } = useTheme();
+  return (
+    <View style={[styles.thumb, { backgroundColor: colors.line, borderRadius: radii.sm }]}>
+      {uri ? (
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={motion.imageFade} />
+      ) : (
+        <Icon name="package" size={20} color={colors.muted} />
+      )}
+    </View>
+  );
+}
+
+function TradeRow({ trade, myId, unread, onPress }: { trade: TradeSession; myId?: string; unread: number; onPress: () => void }) {
+  const { space } = useTheme();
+  const { t, lang } = useTranslation();
+  const { onPressIn, onPressOut, animatedStyle } = usePress();
+
+  const iAmBuyer = trade.buyerId === myId;
+  const partner = iAmBuyer ? trade.seller : trade.buyer;
+  const role = iAmBuyer ? t.tsRoleSeller : t.tsRoleBuyer;
+  const stage = stageOf(trade, t);
+  const last = trade.chatMessages?.[0];
+  const message = last && !last.isSystemEvent ? last.messageText : null;
+  const hasUnread = unread > 0;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      accessibilityRole="button"
+      accessibilityLabel={`${partner?.fullName ?? ''}, ${trade.product?.title ?? ''}, ${stage.label}`}
+    >
+      <Animated.View style={[styles.row, animatedStyle, { paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }]}>
+        <Thumb uri={trade.product?.images?.[0]} />
+        <View style={styles.copy}>
+          <View style={[styles.line, { gap: space.sm }]}>
+            <Text variant="bodyStrong" numberOfLines={1} style={styles.shrink}>
+              {partner?.fullName ?? ''}
+              <Text variant="small" tone="muted">{` · ${role}`}</Text>
+            </Text>
+            <Text variant="small" tone={hasUnread ? 'ink' : 'muted'}>
+              {formatWhen(lastActivity(trade), lang)}
+            </Text>
+          </View>
+          {message ? (
+            <View style={[styles.line, { gap: space.sm }]}>
+              <Text
+                variant={hasUnread ? 'bodyStrong' : 'body'}
+                tone={hasUnread ? 'ink' : 'muted'}
+                numberOfLines={1}
+                style={styles.shrink}
+              >
+                {message}
+              </Text>
+              {hasUnread ? <Badge count={unread} /> : null}
+            </View>
+          ) : null}
+          <View style={[styles.line, { gap: space.sm }]}>
+            <Text variant="small" tone="muted" numberOfLines={1} style={styles.shrink}>
+              <Text variant="small" tone={stage.tone}>
+                {stage.label}
+              </Text>
+              {trade.product?.title ? ` · ${trade.product.title}` : ''}
+            </Text>
+            {hasUnread && !message ? <Badge count={unread} /> : null}
+          </View>
+        </View>
+      </Animated.View>
+      <Divider inset={space.lg + THUMB + space.md} />
+    </Pressable>
+  );
+}
+
+function ProductRow({
+  product,
+  tradeCount,
+  readyToShip,
+  onPress,
+  onEdit,
+}: {
+  product: Product;
+  tradeCount: number;
+  readyToShip: boolean;
+  onPress: () => void;
+  onEdit?: () => void;
+}) {
+  const { space } = useTheme();
+  const { t } = useTranslation();
+  const { onPressIn, onPressOut, animatedStyle } = usePress();
+  const status = productStatusOf(product.status, t);
+
+  return (
+    <View>
+      <View style={[styles.row, { paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }]}>
+        <Pressable
+          onPress={onPress}
+          onPressIn={onPressIn}
+          onPressOut={onPressOut}
+          accessibilityRole="button"
+          accessibilityLabel={`${product.title}, ${status.label}`}
+          style={styles.copy}
+        >
+          <Animated.View style={[styles.row, animatedStyle, { gap: space.md }]}>
+            <Thumb uri={product.images?.[0]} />
+            <View style={styles.copy}>
+              <Text variant="bodyStrong" numberOfLines={1}>
+                {product.title}
+              </Text>
+              <Money amount={product.price} size="sm" tone={product.status === 'AVAILABLE' ? 'ink' : 'muted'} />
+              <Text variant="small" tone="muted" numberOfLines={1}>
+                <Text variant="small" tone={status.tone}>
+                  {status.label}
+                </Text>
+                {tradeCount > 0 ? ` · ${t.tsTradeCount.replace('{n}', String(tradeCount))}` : ''}
+                {readyToShip ? (
+                  <Text variant="small" tone="plum">
+                    {` · ${t.tsReadyToShip}`}
+                  </Text>
+                ) : null}
+              </Text>
+            </View>
+          </Animated.View>
+        </Pressable>
+        {onEdit ? <Button label={t.editProduct} icon="edit" variant="quiet" size="sm" onPress={onEdit} /> : null}
+      </View>
+      <Divider inset={space.lg + THUMB + space.md} />
+    </View>
+  );
+}
+
+function SkeletonRows() {
+  const { space, radii } = useTheme();
+  return (
+    <View>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <View key={i} style={[styles.row, { paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }]}>
+          <Skeleton width={THUMB} height={THUMB} radius={radii.sm} />
+          <View style={[styles.copy, { gap: space.sm }]}>
+            <Skeleton width="55%" height={14} />
+            <Skeleton width="85%" height={14} />
+            <Skeleton width="40%" height={12} />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 export function TradesScreen() {
-  const { currentUser } = useAuth();
+  const { colors, space } = useTheme();
   const { t } = useTranslation();
+  const reduceMotion = motion.useReducedMotion();
+  const { currentUser } = useAuth();
+  const { awaitingMe, unreadByTrade, refreshInbox } = useInbox();
   const { userTrades, isLoadingTrades, fetchUserTrades, myProducts, isLoadingMyProducts, fetchMyProducts } = useShopData();
   const { openAuth, openAddProduct, openAdmin, openNotifications, openProduct, openTrade } = useAppModals();
   const { view } = useLocalSearchParams<{ view?: string }>();
-  const chatsSubTab: 'ALL_CHATS' | 'MY_PRODUCTS' = view === 'products' ? 'MY_PRODUCTS' : 'ALL_CHATS';
-  const [chatFilter, setChatFilter] = useState<'ALL' | 'BUYING' | 'SELLING'>('ALL');
+  const showProducts = view === 'products';
+  const [showDone, setShowDone] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Refetch whenever the tab gains focus (replaces the old activeTab effect).
+  // Refetch whenever the tab gains focus.
   useFocusEffect(
     useCallback(() => {
       fetchUserTrades();
@@ -31,415 +263,182 @@ export function TradesScreen() {
     }, [fetchUserTrades, fetchMyProducts]),
   );
 
-  return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    refreshInbox();
+    try {
+      await Promise.all([fetchUserTrades(), fetchMyProducts()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [fetchUserTrades, fetchMyProducts, refreshInbox]);
 
-      <Header
-        title={t.navTrades}
-        onOpenAdmin={() => openAdmin()}
-        onOpenNotifications={() => openNotifications()}
-        onOpenAuth={() => openAuth()}
-      />
+  const chatRows = useMemo<Row[]>(() => {
+    const awaitingIds = new Set(awaitingMe.map((a) => a.trade.id));
+    const sorted = [...userTrades].sort((a, b) => lastActivity(b).localeCompare(lastActivity(a)));
+    const mine: TradeSession[] = [];
+    const active: TradeSession[] = [];
+    const done: TradeSession[] = [];
+    for (const trade of sorted) {
+      if (FINISHED.has(trade.status)) done.push(trade);
+      else if (awaitingIds.has(trade.id)) mine.push(trade);
+      else active.push(trade);
+    }
+    const rows: Row[] = [];
+    const push = (list: TradeSession[]) => list.forEach((trade) => rows.push({ kind: 'trade', key: trade.id, trade }));
+    if (mine.length) {
+      rows.push({ kind: 'section', key: 's-mine', title: t.actionStripTitle });
+      push(mine);
+    }
+    if (active.length) {
+      rows.push({ kind: 'section', key: 's-active', title: t.tsSectionActive });
+      push(active);
+    }
+    if (done.length) {
+      rows.push({ kind: 'section', key: 's-done', title: t.tsSectionDone, count: done.length, collapsible: true });
+      if (showDone) push(done);
+    }
+    return rows;
+  }, [userTrades, awaitingMe, showDone, t]);
 
-      <View style={styles.tabViewContainer}>
-        {/* Top Title & Quick Post Button */}
-        <View style={styles.chatsHeaderRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.screenTitle}>
-              {chatsSubTab === 'ALL_CHATS' ? (t.allChats || 'All Chats') : (t.myProductsAndChats || 'My Products & Chats')}
-            </Text>
-            <Text style={styles.screenSubtitle}>
-              {chatsSubTab === 'ALL_CHATS'
-                ? 'Barcha xaridor va sotuvchilar bilan savdo suhbatlari'
-                : 'Siz joylashtirgan e\'lonlar va ularga kelgan xaridor xabarlari'}
-            </Text>
-          </View>
-          {chatsSubTab === 'MY_PRODUCTS' && (
-            <TouchableOpacity
-              style={styles.addNewProductBtn}
-              onPress={() => openAddProduct()}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="add" size={18} color="#FFFFFF" />
-              <Text style={styles.addNewProductBtnText}>{t.tsNewListing}</Text>
-            </TouchableOpacity>
-          )}
+  const productRows = useMemo<Row[]>(
+    () =>
+      myProducts.map((product) => {
+        const trades = userTrades.filter((trade) => trade.productId === product.id);
+        return {
+          kind: 'product' as const,
+          key: product.id,
+          product,
+          tradeCount: trades.length,
+          readyToShip: trades.some((trade) => trade.banner?.canShip),
+        };
+      }),
+    [myProducts, userTrades],
+  );
+
+  const rows = showProducts ? productRows : chatRows;
+  const loading = showProducts ? isLoadingMyProducts : isLoadingTrades;
+
+  const renderItem = ({ item, index }: { item: Row; index: number }) => {
+    if (item.kind === 'section') {
+      const title = item.count != null ? `${item.title} · ${item.count}` : item.title;
+      const heading = (
+        <View style={[styles.line, { paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.xs }]}>
+          <Text variant="label" tone="muted">
+            {title}
+          </Text>
+          {item.collapsible ? (
+            <Icon name={showDone ? 'chevron-down' : 'chevron-right'} size={16} color={colors.muted} />
+          ) : null}
         </View>
+      );
+      if (!item.collapsible) return heading;
+      return (
+        <Pressable
+          onPress={() => setShowDone((v) => !v)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showDone }}
+          accessibilityLabel={title}
+        >
+          {heading}
+        </Pressable>
+      );
+    }
+    if (item.kind === 'trade') {
+      return (
+        <Enter index={index} reduceMotion={reduceMotion}>
+          <TradeRow
+            trade={item.trade}
+            myId={currentUser?.id}
+            unread={unreadByTrade[item.trade.id] ?? 0}
+            onPress={() => openTrade(item.trade.id)}
+          />
+        </Enter>
+      );
+    }
+    const { product } = item;
+    return (
+      <Enter index={index} reduceMotion={reduceMotion}>
+        <ProductRow
+          product={product}
+          tradeCount={item.tradeCount}
+          readyToShip={item.readyToShip}
+          onPress={() => openProduct(product)}
+          onEdit={product.status === 'AVAILABLE' ? () => openAddProduct(product) : undefined}
+        />
+      </Enter>
+    );
+  };
 
-        {/* Segmented Top Switcher: All Chats vs My Products & Chats */}
-        <View style={styles.segmentContainer}>
-          <TouchableOpacity
-            style={[styles.segmentBtn, chatsSubTab === 'ALL_CHATS' && styles.segmentBtnActive]}
-            onPress={() => router.setParams({ view: 'chats' })}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="chatbubbles"
-              size={16}
-              color={chatsSubTab === 'ALL_CHATS' ? '#FFFFFF' : THEME.colors.textSecondary}
-            />
-            <Text style={[styles.segmentBtnText, chatsSubTab === 'ALL_CHATS' && styles.segmentBtnTextActive]}>
-              {t.allChats || 'All Chats'} ({userTrades.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.segmentBtn, chatsSubTab === 'MY_PRODUCTS' && styles.segmentBtnActive]}
-            onPress={() => {
-              router.setParams({ view: 'products' });
-              fetchMyProducts();
-            }}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="cube"
-              size={16}
-              color={chatsSubTab === 'MY_PRODUCTS' ? '#FFFFFF' : THEME.colors.textSecondary}
-            />
-            <Text style={[styles.segmentBtnText, chatsSubTab === 'MY_PRODUCTS' && styles.segmentBtnTextActive]}>
-              {t.myProductsAndChats || 'My Products'} ({myProducts.length})
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* SUB-TAB 1: ALL CHATS */}
-        {chatsSubTab === 'ALL_CHATS' && (
-          <View style={{ flex: 1 }}>
-            <ActionStrip />
-
-            {/* Filter Chips: All / Buying / Selling */}
-            <View style={styles.chatFilterRow}>
-              {(['ALL', 'BUYING', 'SELLING'] as const).map((filter) => {
-                const count =
-                  filter === 'ALL'
-                    ? userTrades.length
-                    : filter === 'BUYING'
-                    ? userTrades.filter((t) => t.buyerId === currentUser?.id).length
-                    : userTrades.filter((t) => t.sellerId === currentUser?.id).length;
-                const label =
-                  filter === 'ALL'
-                    ? `${t.all || 'Barchasi'} (${count})`
-                    : filter === 'BUYING'
-                    ? `${t.buying || 'Xaridlarim'} (${count})`
-                    : `${t.selling || 'Sotuvlarim'} (${count})`;
-                return (
-                  <TouchableOpacity
-                    key={filter}
-                    style={[styles.chatFilterChip, chatFilter === filter && styles.chatFilterChipActive]}
-                    onPress={() => setChatFilter(filter)}
-                  >
-                    <Text
-                      style={[
-                        styles.chatFilterChipText,
-                        chatFilter === filter && styles.chatFilterChipTextActive,
-                      ]}
-                    >
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {isLoadingTrades ? (
-              <EmptyState loading />
-            ) : (
-              (() => {
-                const filteredTrades = userTrades.filter((t) => {
-                  if (chatFilter === 'BUYING') return t.buyerId === currentUser?.id;
-                  if (chatFilter === 'SELLING') return t.sellerId === currentUser?.id;
-                  return true;
-                });
-
-                if (filteredTrades.length === 0) {
-                  return (
-                    <EmptyState
-                      icon="chat"
-                      title={t.noChatsYet}
-                      message={t.noChatsSub}
-                      actionLabel={t.goToMarket}
-                      actionIcon="store"
-                      onAction={() => router.navigate('/')}
-                    />
-                  );
-                }
-
-                return (
-                  <FlatList
-                    data={filteredTrades}
-                    keyExtractor={(item) => item.id}
-                    contentContainerStyle={{ paddingBottom: 90 }}
-                    refreshControl={
-                      <RefreshControl
-                        refreshing={isLoadingTrades}
-                        onRefresh={() => {
-                          fetchUserTrades();
-                          fetchMyProducts();
-                        }}
-                        colors={[THEME.colors.primary]}
-                      />
-                    }
-                    renderItem={({ item }) => {
-                      const isBuyer = item.buyerId === currentUser?.id;
-                      const partner = isBuyer ? item.seller : item.buyer;
-                      const lastMsg = item.chatMessages?.[0]?.messageText;
-                      const lastTime = item.chatMessages?.[0]?.createdAt || item.updatedAt;
-
-                      return (
-                        <TouchableOpacity
-                          style={styles.chatListItem}
-                          onPress={() => openTrade(item.id)}
-                          activeOpacity={0.85}
-                        >
-                          {/* Partner Avatar */}
-                          <View style={styles.chatAvatarContainer}>
-                            {partner?.avatarUrl ? (
-                              <Image source={{ uri: partner.avatarUrl }} style={styles.chatPartnerAvatar} />
-                            ) : (
-                              <View style={[styles.chatPartnerAvatar, styles.chatAvatarPlaceholder]}>
-                                <Text style={styles.chatAvatarInitial}>
-                                  {partner?.fullName?.charAt(0) || 'U'}
-                                </Text>
-                              </View>
-                            )}
-                            <View style={[styles.roleBadgeDot, { backgroundColor: isBuyer ? '#3B82F6' : '#10B981' }]} />
-                          </View>
-
-                          {/* Chat Details */}
-                          <View style={styles.chatContentCol}>
-                            <View style={styles.chatTitleRow}>
-                              <Text style={styles.chatPartnerName} numberOfLines={1}>
-                                {partner?.fullName || 'Foydalanuvchi'}
-                              </Text>
-                              <Text style={styles.chatTimeText}>
-                                {lastTime ? new Date(lastTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
-                              </Text>
-                            </View>
-
-                            {/* Product & Price Snippet */}
-                            <View style={styles.chatProductSnippet}>
-                              <Ionicons name="cube-outline" size={13} color={THEME.colors.textSecondary} />
-                              <Text style={styles.chatProductTitle} numberOfLines={1}>
-                                {item.product?.title}
-                              </Text>
-                              <Text style={styles.chatProductPrice}>
-                                {formatPrice(item.agreedPrice)}
-                              </Text>
-                            </View>
-
-                            {/* Last Message Preview */}
-                            <Text style={styles.chatLastMessage} numberOfLines={1}>
-                              {lastMsg ? `💬 ${lastMsg}` : `ℹ️ ${item.banner?.title || 'Kelishuv boshlandi'}`}
-                            </Text>
-
-                            {/* Escrow Status Pill */}
-                            <View style={styles.chatStatusRow}>
-                              <View style={[styles.chatStatusPill, { backgroundColor: item.banner?.badgeBg || '#F1F5F9' }]}>
-                                <Ionicons
-                                  name={
-                                    item.banner?.color === 'green'
-                                      ? 'shield-checkmark'
-                                      : item.banner?.color === 'yellow'
-                                      ? 'warning'
-                                      : item.banner?.color === 'blue'
-                                      ? 'checkmark-circle'
-                                      : item.banner?.color === 'red'
-                                      ? 'alert-circle'
-                                      : 'time'
-                                  }
-                                  size={12}
-                                  color={item.banner?.badgeText || '#475569'}
-                                />
-                                <Text style={[styles.chatStatusPillText, { color: item.banner?.badgeText || '#475569' }]}>
-                                  {item.banner?.title || item.status}
-                                </Text>
-                              </View>
-                              <Text style={styles.chatRoleTag}>
-                                {isBuyer ? '🛒 Siz Xaridorsiz' : '📦 Siz Sotuvchisiz'}
-                              </Text>
-                            </View>
-                          </View>
-
-                          <Ionicons name="chevron-forward" size={18} color={THEME.colors.textMuted} />
-                        </TouchableOpacity>
-                      );
-                    }}
-                  />
-                );
-              })()
-            )}
-          </View>
-        )}
-
-        {/* SUB-TAB 2: MY PRODUCTS & THEIR CHATS */}
-        {chatsSubTab === 'MY_PRODUCTS' && (
-          <View style={{ flex: 1 }}>
-            {isLoadingMyProducts ? (
-              <EmptyState loading />
-            ) : myProducts.length === 0 ? (
-              <EmptyState
-                icon="package"
-                title={t.noProductsListed}
-                message={t.noProductsSub}
-                actionLabel={t.addProduct}
-                actionIcon="plus"
-                onAction={openAddProduct}
-              />
-            ) : (
-              <FlatList
-                data={myProducts}
-                keyExtractor={(p) => p.id}
-                contentContainerStyle={{ paddingBottom: 90 }}
-                refreshControl={
-                  <RefreshControl
-                    refreshing={isLoadingMyProducts}
-                    onRefresh={() => {
-                      fetchMyProducts();
-                      fetchUserTrades();
-                    }}
-                    colors={[THEME.colors.primary]}
-                  />
-                }
-                renderItem={({ item: prod }) => {
-                  const prodChats = userTrades.filter((t) => t.productId === prod.id);
-                  const prodImg = prod.images?.[0];
-
-                  return (
-                    <View style={styles.productChatGroupCard}>
-                      {/* Product Header Row */}
-                      <TouchableOpacity
-                        style={styles.prodGroupHeader}
-                        onPress={() => openProduct(prod)}
-                        activeOpacity={0.88}
-                      >
-                        {prodImg ? (
-                          <Image source={{ uri: prodImg }} style={styles.prodGroupThumb} />
-                        ) : (
-                          <View style={[styles.prodGroupThumb, styles.chatAvatarPlaceholder]}>
-                            <Ionicons name="image-outline" size={20} color={THEME.colors.textMuted} />
-                          </View>
-                        )}
-                        <View style={{ flex: 1, marginLeft: 10 }}>
-                          <View style={styles.prodGroupTitleRow}>
-                            <Text style={styles.prodGroupTitle} numberOfLines={1}>
-                              {prod.title}
-                            </Text>
-                            <View
-                              style={[
-                                styles.prodStatusBadge,
-                                prod.status === 'AVAILABLE'
-                                  ? styles.prodStatusAvailable
-                                  : prod.status === 'RESERVED_IN_TRADE'
-                                  ? styles.prodStatusReserved
-                                  : styles.prodStatusSold,
-                              ]}
-                            >
-                              <Text style={styles.prodStatusText}>
-                                {prod.status === 'AVAILABLE' ? 'Faol' : prod.status === 'RESERVED_IN_TRADE' ? 'Savdoda' : 'Sotildi'}
-                              </Text>
-                            </View>
-                          </View>
-                          <Text style={styles.prodGroupPrice}>{formatPrice(prod.price)}</Text>
-                          <Text style={styles.prodGroupCategory}>
-                            📁 {prod.category} • {prod.productType === 'ONLINE' ? '🌐 Onlayn' : '📦 Jismoniy'}
-                          </Text>
-                        </View>
-                        <Ionicons name="eye-outline" size={18} color={THEME.colors.textSecondary} />
-                      </TouchableOpacity>
-
-                      {/* Inquiries Section Under Product */}
-                      <View style={styles.inquiriesSection}>
-                        <View style={styles.inquiriesHeaderRow}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Ionicons name="chatbubble-ellipses-outline" size={16} color={THEME.colors.primary} />
-                            <Text style={styles.inquiriesHeaderTitle}>
-                              {t.chatsForThisProduct || 'Ushbu mahsulot bo\'yicha xabarlar'} ({prodChats.length})
-                            </Text>
-                          </View>
-                          {prodChats.length > 0 && (
-                            <View style={styles.inquiriesCountPill}>
-                              <Text style={styles.inquiriesCountText}>{prodChats.length} ta xaridor</Text>
-                            </View>
-                          )}
-                        </View>
-
-                        {prodChats.length === 0 ? (
-                          <View style={styles.emptyInquiriesBox}>
-                            <Text style={styles.emptyInquiriesText}>
-                              {t.noChatsForProduct || 'Ushbu mahsulotga hali xaridorlar xabar yozmagan.'}
-                            </Text>
-                          </View>
-                        ) : (
-                          prodChats.map((chat) => {
-                            const buyer = chat.buyer;
-                            const chatLastMsg = chat.chatMessages?.[0]?.messageText;
-                            const isSafeHold = chat.status === 'MONEY_IN_SAFE_HOLD';
-
-                            return (
-                              <TouchableOpacity
-                                key={chat.id}
-                                style={[styles.buyerInquiryItem, isSafeHold && styles.buyerInquirySafeHold]}
-                                onPress={() => openTrade(chat.id)}
-                                activeOpacity={0.85}
-                              >
-                                {/* Buyer Avatar */}
-                                {buyer?.avatarUrl ? (
-                                  <Image source={{ uri: buyer.avatarUrl }} style={styles.inquiryBuyerAvatar} />
-                                ) : (
-                                  <View style={[styles.inquiryBuyerAvatar, styles.chatAvatarPlaceholder]}>
-                                    <Text style={styles.inquiryBuyerInitial}>
-                                      {buyer?.fullName?.charAt(0) || 'X'}
-                                    </Text>
-                                  </View>
-                                )}
-
-                                {/* Buyer & Chat Info */}
-                                <View style={{ flex: 1, marginLeft: 10 }}>
-                                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <Text style={styles.inquiryBuyerName} numberOfLines={1}>
-                                      {buyer?.fullName || 'Xaridor'}
-                                    </Text>
-                                    <Text style={styles.inquiryPriceTag}>
-                                      {formatPrice(chat.agreedPrice)}
-                                    </Text>
-                                  </View>
-
-                                  {/* Status Badge */}
-                                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3, gap: 6 }}>
-                                    <View style={[styles.inquiryStatusPill, { backgroundColor: chat.banner?.badgeBg || '#F1F5F9' }]}>
-                                      <Text style={[styles.inquiryStatusText, { color: chat.banner?.badgeText || '#475569' }]}>
-                                        {chat.banner?.title || chat.status}
-                                      </Text>
-                                    </View>
-                                    {chat.banner?.canShip && (
-                                      <View style={styles.shipReadyBadge}>
-                                        <Ionicons name="cube" size={11} color="#059669" />
-                                        <Text style={styles.shipReadyText}>{t.tsReadyToShip}</Text>
-                                      </View>
-                                    )}
-                                  </View>
-
-                                  {/* Message preview */}
-                                  <Text style={styles.inquiryMessagePreview} numberOfLines={1}>
-                                    {chatLastMsg ? `💬 ${chatLastMsg}` : `ℹ️ ${chat.banner?.message || 'Chatni ochish'}`}
-                                  </Text>
-                                </View>
-
-                                <Ionicons name="chatbubble-ellipses" size={18} color={THEME.colors.primary} />
-                              </TouchableOpacity>
-                            );
-                          })
-                        )}
-                      </View>
-                    </View>
-                  );
-                }}
-              />
-            )}
-          </View>
-        )}
+  const listHeader = (
+    <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, gap: space.lg }}>
+      <Text variant="title" accessibilityRole="header">
+        {t.navTrades}
+      </Text>
+      <View style={[styles.segments, { gap: space.sm }]}>
+        <Chip label={t.tsChats} icon="chat" selected={!showProducts} onPress={() => router.setParams({ view: 'chats' })} />
+        <Chip
+          label={t.profileMyListings}
+          icon="package"
+          selected={showProducts}
+          onPress={() => router.setParams({ view: 'products' })}
+        />
       </View>
-    </SafeAreaView>
+      {showProducts && myProducts.length > 0 ? (
+        <Button label={t.tsNewListing} icon="plus" variant="primary" fullWidth onPress={() => openAddProduct()} />
+      ) : null}
+    </View>
+  );
+
+  const listEmpty =
+    loading && !refreshing ? (
+      <SkeletonRows />
+    ) : showProducts ? (
+      <EmptyState
+        icon="package"
+        title={t.noProductsListed}
+        message={t.noProductsSub}
+        actionLabel={t.tsNewListing}
+        actionIcon="plus"
+        onAction={() => openAddProduct()}
+      />
+    ) : (
+      <EmptyState
+        icon="chat"
+        title={t.noChatsYet}
+        message={t.noChatsSub}
+        actionLabel={t.goToMarket}
+        actionIcon="store"
+        onAction={() => router.navigate('/')}
+      />
+    );
+
+  return (
+    <Screen edges={['top']}>
+      <StatusBar style="dark" />
+      <Header onOpenAdmin={() => openAdmin()} onOpenNotifications={() => openNotifications()} onOpenAuth={() => openAuth()} />
+      <FlatList
+        key={showProducts ? 'products' : 'chats'}
+        data={rows}
+        keyExtractor={(item) => item.key}
+        renderItem={renderItem}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={listEmpty}
+        contentContainerStyle={{ paddingBottom: space.xxxl }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.ink} colors={[colors.ink]} />
+        }
+      />
+    </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center' },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  shrink: { flexShrink: 1 },
+  segments: { flexDirection: 'row', flexWrap: 'wrap' },
+  thumb: { width: THUMB, height: THUMB, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+});

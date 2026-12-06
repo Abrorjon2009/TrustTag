@@ -234,7 +234,7 @@ export function ProfileScreen() {
           }}
         >
           <Ionicons name="chatbubbles-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{t.allChats || 'Barcha Chatlar va Xabarlar'}</Text>
+          <Text style={styles.profileActionText}>{t.tsChats}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity

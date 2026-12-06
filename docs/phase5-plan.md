@@ -26,7 +26,7 @@ Checks for every sub-phase:
 | 5.4 | Home feed | ✅ |
 | 5.5 | Product detail + seller profile | ✅ |
 | 5.6 | Trade room (plum panel + chat) | ✅ |
-| 5.7 | Savdolarim inbox | ☐ |
+| 5.7 | Savdolarim inbox | ✅ |
 | 5.8 | Wallet ("the vault") | ☐ |
 | 5.9 | Sell flow | ☐ |
 | 5.10 | Profile + my listings | ☐ |
@@ -290,6 +290,14 @@ These are assigned to sub-phases below; each must respect reduce-motion.
   - **Quick edit is unwired**: AddProductModal already supports `editingProduct?: Product` (lines 26/33, prefill at 99+, save `api.updateProduct` at 232), but `AppModalsContext.openAddProduct` takes no args (line 62) and the `<AddProductModal>` at line 138 passes none. Change it to `openAddProduct(product?: Product)` with `editingProduct` state cleared on close, and pass it. Pitfall: callers that write `onAction={openAddProduct}` / `onPress={openAddProduct}` would pass the press event as the product, so wrap them as `() => openAddProduct()` (TradesScreen, ProfileScreen, sell tab). Edit is allowed only for AVAILABLE (server PUT rules unchecked: grep `router.put('/:id'` in server/src/routes/products.ts before relying on more). Existing key `editProduct` = "Tahrirlash".
   - Hardcoded strings to remove: the uz subtitles under the title row, `t.allChats || 'All Chats'` / `t.myProductsAndChats || ...` fallbacks, 'Foydalanuvchi', 'Kelishuv boshlandi', '🛒 Siz Xaridorsiz' / '📦 Siz Sotuvchisiz', 'Faol'/'Savdoda'/'Sotildi' (line ~339), '📁'/'🌐 Onlayn'/'📦 Jismoniy', 'ta xaridor', 'Xaridor', 'Chatni ochish'. Reusable keys: `navTrades` (Savdolarim), `noChatsYet`, `noChatsSub`, `goToMarket`, `noProductsListed`, `noProductsSub`, `tsNewListing`, `tsReadyToShip`, `editProduct`. The `allChats`/`myProductsAndChats`/`chatsForThisProduct`/`noChatsForProduct` keys become unused: delete them in uz/ru/en if nothing else greps them.
   - Empty states: `EmptyState` (icon chat/package) as today; loading → `Skeleton` rows instead of `EmptyState loading`.
+
+**Hand-off from 5.7:**
+- `TradesScreen` is fully rewritten as one `FlatList` of section-header / trade / product rows keyed by `?view=chats|products` (`router.setParams`). ProfileScreen links into both views unchanged. `screenStyles.ts` is no longer imported here (still used by Profile/Wallet).
+- Title: `Header` with no title (wordmark + bell), then a `Text variant="title"` heading in the list header. Header itself was not changed; reuse this pattern for 5.8 if a big title is wanted.
+- Sections: Navbat sizda (ids in `awaitingMe`), Faol, Yakunlangan (collapsed by default, count in the header, `accessibilityState.expanded`). `<ActionStrip />` is NOT on this screen (duplicate title); it stays on Home.
+- Row helpers live inside TradesScreen: `stageOf(trade)`, `productStatusOf(product)`, `lastActivity(trade)`, `formatWhen(iso, lang)` (today → HH:MM, else day + short month). Move them to `utils` if 5.8+ needs them.
+- `AppModalsContext.openAddProduct(product?)` now opens AddProductModal in edit mode. Callers must wrap it as `() => openAddProduct()` so a press event is not passed as the product. Edit is offered only for AVAILABLE products (server PUT has no status guard).
+- i18n: removed `allChats`, `myProductsAndChats`, `chatsForThisProduct`, `noChatsForProduct`; added `tsChats`, `tsRoleSeller/Buyer`, `tsSectionActive/Done`, `tsStatusAvailable/Reserved/Sold/Archived`, `tsTradeCount {n}` (uz/ru/en). No product views (no field in the schema).
 
 ### 5.8 Wallet (`WalletScreen`, `WalletModal`, PaymentModal entry points)
 - Ideas 3, 4, 5. Available balance in Piazzolla 40 with count-up; held layer in plum; frozen (disputes) as a muted line if non-zero.
