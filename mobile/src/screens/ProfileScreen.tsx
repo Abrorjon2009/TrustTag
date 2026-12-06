@@ -1,302 +1,275 @@
-import React, { useCallback } from 'react';
-import { Text, View, SafeAreaView, ScrollView, TouchableOpacity, Platform, Image, Alert } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { Linking, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { router, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { THEME } from '../theme';
-import { api } from '../api/client';
-import { formatPrice, formatPhoneNumber } from '../utils/formatters';
+import { useFocusEffect, useRouter } from 'expo-router';
+import Constants from 'expo-constants';
+import { Icon, useTheme } from '../design';
 import { Header } from '../components/Header';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Divider,
+  EmptyState,
+  IconButton,
+  ListRow,
+  Screen,
+  Sheet,
+  Skeleton,
+  Text,
+  useToast,
+} from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useTranslation } from '../locales/i18n';
 import { useShopData } from '../context/ShopDataContext';
 import { useAppModals } from '../context/AppModalsContext';
-import { styles } from './screenStyles';
+import { useInbox } from '../context/InboxContext';
+import { useLocation } from '../context/LocationContext';
+import { Language, useTranslation } from '../locales/i18n';
+import { api } from '../api/client';
+
+/** Each language is named in itself, so it stays findable whatever is selected. */
+const LANGUAGES: { code: Language; name: string }[] = [
+  { code: 'uz', name: 'Oʻzbekcha' },
+  { code: 'ru', name: 'Русский' },
+  { code: 'en', name: 'English' },
+];
+
+const BOT = (process.env.EXPO_PUBLIC_TELEGRAM_BOT_USERNAME || 'TrustTagUzAuthBot').replace(/^@/, '');
 
 export function ProfileScreen() {
-  const { currentUser, logout } = useAuth();
+  const { colors, space } = useTheme();
   const { lang, setLang, t } = useTranslation();
-  const { favoriteProducts, fetchFavorites, userProfileData, fetchUserProfile, myProducts, fetchMyProducts } = useShopData();
-  const { openAuth, openWallet, openAddProduct, openAdmin, openNotifications, openEditProfile, openProduct } = useAppModals();
+  const router = useRouter();
+  const toast = useToast();
+  const { currentUser, logout } = useAuth();
+  const { userProfileData, fetchUserProfile, myProducts, fetchMyProducts } = useShopData();
+  const { openAuth, openWallet, openAdmin, openNotifications, openEditProfile, openLocationPicker } = useAppModals();
+  const { unreadNotifications, unreadMessagesTotal } = useInbox();
+  const { displayLocationName, selectedRegion } = useLocation();
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!currentUser) return;
+    await Promise.all([fetchUserProfile(), fetchMyProducts()]);
+  }, [currentUser, fetchUserProfile, fetchMyProducts]);
+
   useFocusEffect(
     useCallback(() => {
-      fetchUserProfile();
-      fetchFavorites();
-      fetchMyProducts();
-    }, [fetchUserProfile, fetchFavorites, fetchMyProducts]),
+      load();
+    }, [load]),
   );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await api.deleteAccount();
+      setDeleteOpen(false);
+      toast.show(t.pfDeleted, { tone: 'success' });
+      logout();
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      toast.show(/active/i.test(msg) ? t.pfDeleteBlocked : t.pfDeleteError, { tone: 'danger' });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const header = (
+    <Header
+      onOpenAdmin={() => openAdmin()}
+      onOpenNotifications={() => openNotifications()}
+      onOpenAuth={() => openAuth()}
+    />
+  );
+
+  if (!currentUser) {
+    return (
+      <Screen edges={['top']}>
+        <StatusBar style="dark" />
+        {header}
+        <EmptyState
+          icon="user"
+          title={t.pfGuestTitle}
+          message={t.psGuestSubtitle}
+          actionLabel={t.psLoginRegister}
+          onAction={() => openAuth()}
+        />
+      </Screen>
+    );
+  }
+
+  const profile = userProfileData && userProfileData.id === currentUser.id ? userProfileData : null;
+  const tradeCount = (profile?.successfulSalesCount ?? 0) + (profile?.successfulBuysCount ?? 0);
+  const memberYear = profile?.createdAt ? new Date(profile.createdAt).getFullYear() : null;
+  const statLine = [
+    t.pfTrades.replace('{n}', String(tradeCount)),
+    memberYear ? t.pfMemberSince.replace('{y}', String(memberYear)) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const listingCount = Array.isArray(myProducts) ? myProducts.length : 0;
+  const langName = LANGUAGES.find((l) => l.code === lang)?.name ?? '';
+  const version = Constants.expoConfig?.version ?? '1.0.0';
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <Screen edges={['top']}>
       <StatusBar style="dark" />
-
-      <Header
-        title={t.tabProfile}
-        onOpenAdmin={() => openAdmin()}
-        onOpenNotifications={() => openNotifications()}
-        onOpenAuth={() => openAuth()}
-      />
-
-      <View style={styles.tabViewContainer}>
-        {!currentUser ? (
-          <View style={styles.guestProfileCard}>
-            <Image
-              source={require('../../assets/logo-mark.png')}
-              style={{ width: 68, height: 82, marginBottom: 16 }}
-              resizeMode="contain"
-            />
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', marginBottom: 6 }}>
-              <Text style={{ fontSize: 24, fontWeight: '800', color: '#073B63' }}>Trust</Text>
-              <Text style={{ fontSize: 24, fontWeight: '800', color: '#19AB60' }}>tag</Text>
-            </View>
-            <Text style={styles.guestSubtitle}>
-              {t.psGuestSubtitle}
+      {header}
+      <ScrollView
+        contentContainerStyle={{ paddingTop: space.lg, paddingBottom: space.xxxl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.muted} />}
+      >
+        {/* Identity: who you are and how much you've traded — no card, it sits on the paper. */}
+        <View style={[styles.identity, { paddingHorizontal: space.lg, marginBottom: space.xl, gap: space.md }]}>
+          <Avatar name={currentUser.fullName} uri={currentUser.avatarUrl} size={64} />
+          <View style={styles.identityText}>
+            <Text variant="title" accessibilityRole="header" numberOfLines={2}>
+              {currentUser.fullName}
             </Text>
-            <TouchableOpacity
-              style={styles.guestLoginBtn}
-              onPress={() => openAuth()}
-            >
-              <Ionicons name="sparkles" size={18} color="#FFF" />
-              <Text style={styles.guestLoginBtnText}>{t.psLoginRegister}</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <ScrollView showsVerticalScrollIndicator={false}>
-            <View style={styles.profileCard}>
-          <View style={styles.profileHeader}>
-            {currentUser?.avatarUrl ? (
-              <Image source={{ uri: currentUser.avatarUrl }} style={styles.profileAvatarPlaceholder} />
-            ) : (
-              <View style={styles.profileAvatarPlaceholder}>
-                <Text style={styles.profileAvatarText}>
-                  {currentUser?.fullName?.charAt(0) || 'U'}
-                </Text>
-              </View>
-            )}
-            <View style={{ flex: 1, marginLeft: 14 }}>
-              <Text style={styles.profileName}>{currentUser?.fullName}</Text>
-              <Text style={styles.profilePhone}>{formatPhoneNumber(currentUser?.phoneNumber)}</Text>
-              <View style={styles.phoneVerifiedRow}>
-                <Ionicons name="checkmark-circle" size={14} color={THEME.colors.safeGreen} />
-                <Text style={styles.phoneVerifiedText}>{t.psPhoneVerified}</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Trust Counters */}
-          <View style={styles.trustCounterRow}>
-            <View style={styles.trustCounterBox}>
-              <Text style={styles.trustCounterVal}>{currentUser?.successfulSalesCount}</Text>
-              <Text style={styles.trustCounterLabel}>{t.psSalesCompleted}</Text>
-            </View>
-            <View style={styles.trustCounterBox}>
-              <Text style={styles.trustCounterVal}>{currentUser?.successfulBuysCount}</Text>
-              <Text style={styles.trustCounterLabel}>{t.psPurchasesSafeHold}</Text>
-            </View>
-            <View style={styles.trustCounterBox}>
-              <Text style={[styles.trustCounterVal, { color: THEME.colors.alertRed }]}>
-                {currentUser?.unresolvedReportsCount}
+            {profile ? (
+              <Text variant="small" tone="muted" style={{ marginTop: 2 }}>
+                {statLine}
               </Text>
-              <Text style={styles.trustCounterLabel}>{t.psOpenReports}</Text>
-            </View>
+            ) : (
+              <Skeleton width={160} height={14} style={{ marginTop: space.sm }} />
+            )}
           </View>
-
-          <TouchableOpacity style={styles.editProfileBtn} onPress={() => openEditProfile()}>
-            <Ionicons name="create-outline" size={16} color={THEME.colors.primary} />
-            <Text style={styles.editProfileBtnText}>{t.editProfile}</Text>
-          </TouchableOpacity>
+          <IconButton icon="edit" accessibilityLabel={t.editProfile} onPress={() => openEditProfile()} />
         </View>
 
-        {/* Saved Watchlist Section */}
-        <View style={styles.profileSection}>
-          <View style={styles.sectionTitleRow}>
-            <Ionicons name="heart" size={16} color={THEME.colors.alertRed} />
-            <Text style={styles.profileSectionTitle}>My Saved Watchlist ({favoriteProducts.length})</Text>
-          </View>
-          {favoriteProducts.length === 0 ? (
-            <Text style={styles.emptyWatchlistText}>
-              No saved items yet. Tap the heart icon on any listing to save it to your Watchlist.
-            </Text>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-              {favoriteProducts.map((fav) => (
-                <TouchableOpacity
-                  key={fav.id}
-                  style={styles.watchlistThumbCard}
-                  onPress={() => openProduct(fav)}
-                >
-                  <Image source={{ uri: fav.images?.[0] }} style={styles.watchlistThumbImg} />
-                  <Text style={styles.watchlistThumbTitle} numberOfLines={1}>{fav.title}</Text>
-                  <Text style={styles.watchlistThumbPrice}>{formatPrice(fav.price)}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-        </View>
-
-        {/* Verified Trade Reviews Section */}
-        <View style={styles.profileSection}>
-          <View style={styles.sectionTitleRow}>
-            <Ionicons name="star" size={16} color={THEME.colors.vipGold} />
-            <Text style={styles.profileSectionTitle}>
-              Verified Trade Reviews ({userProfileData?.reviewsReceived?.length || 0})
-            </Text>
-          </View>
-          {(!userProfileData?.reviewsReceived || userProfileData.reviewsReceived.length === 0) ? (
-            <Text style={styles.emptyWatchlistText}>
-              No reviews yet. Authentic reviews can only be left by real trading partners after a Safe Trade is completed.
-            </Text>
-          ) : (
-            userProfileData.reviewsReceived.map((rev: any) => (
-              <View key={rev.id} style={styles.reviewItemBox}>
-                <View style={styles.reviewItemHeader}>
-                  <Text style={styles.reviewAuthor}>{rev.author?.fullName}</Text>
-                  <Text style={styles.reviewStars}>{'⭐'.repeat(rev.rating)}</Text>
-                </View>
-                {rev.comment ? (
-                  <Text style={styles.reviewCommentText}>"{rev.comment}"</Text>
-                ) : null}
-                <Text style={styles.reviewDateText}>{new Date(rev.createdAt).toLocaleDateString()}</Text>
-              </View>
-            ))
-          )}
-        </View>
-
-        {/* Language Switcher */}
-        <View style={styles.profileSection}>
-          <View style={styles.sectionTitleRow}>
-            <Ionicons name="globe-outline" size={16} color={THEME.colors.primary} />
-            <Text style={styles.profileSectionTitle}>{t.chooseLanguage}</Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            {[
-              { code: 'uz', label: "O'zbekcha 🇺🇿" },
-              { code: 'ru', label: "Русский 🇷🇺" },
-              { code: 'en', label: "English 🇬🇧" },
-            ].map((item) => (
-              <TouchableOpacity
-                key={item.code}
-                style={[
-                  styles.langChip,
-                  lang === item.code && styles.langChipActive,
-                ]}
-                onPress={() => setLang(item.code as any)}
-              >
-                <Text
-                  style={[
-                    styles.langChipText,
-                    lang === item.code && styles.langChipTextActive,
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={() => router.navigate({ pathname: '/my-trades', params: { view: 'products' } })}
-        >
-          <Ionicons name="cube-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{`${t.profileMyListings} · ${myProducts.length}`}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={() => openAuth()}
-        >
-          <Ionicons name="sparkles-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{t.psSwitchAccount}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={logout}
-        >
-          <Ionicons name="log-out-outline" size={20} color={THEME.colors.alertRed} />
-          <Text style={[styles.profileActionText, { color: THEME.colors.alertRed }]}>{t.logout || 'Chiqish'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={() => openAddProduct()}
-        >
-          <Ionicons name="add-circle-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{t.addProduct}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={() => {
-            router.navigate({ pathname: '/my-trades', params: { view: 'chats' } });
-          }}
-        >
-          <Ionicons name="chatbubbles-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{t.tsChats}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.profileActionBtn}
-          onPress={() => openWallet()}
-        >
-          <Ionicons name="card-outline" size={20} color={THEME.colors.primary} />
-          <Text style={styles.profileActionText}>{t.wallet}</Text>
-        </TouchableOpacity>
-
-        {/* Account Deletion (Google Play / App Store Compliance) */}
-        <TouchableOpacity
-          style={[styles.profileActionBtn, { borderColor: '#FEE2E2', backgroundColor: '#FEF2F2' }]}
-          onPress={() => {
-            const executeDelete = () => {
-              api.deleteAccount()
-                .then(() => {
-                  Alert.alert('Muvaffaqiyatli', 'Hisob muvaffaqiyatli o\'chirildi.');
-                  logout();
-                })
-                .catch((err) => Alert.alert('Xatolik', err.message));
-            };
-
-            if (Platform.OS === 'web' && typeof window !== 'undefined' && window.confirm) {
-              if (window.confirm('Haqiqatan ham hisobingizni o\'chirmoqchimisiz? Bu amalni ortga qaytarib bo\'lmaydi.')) {
-                executeDelete();
-              }
-            } else {
-              Alert.alert(
-                'Hisobni o\'chirish',
-                'Haqiqatan ham hisobingizni o\'chirmoqchimisiz? Bu amalni ortga qaytarib bo\'lmaydi.',
-                [
-                  { text: 'Bekor qilish', style: 'cancel' },
-                  { text: 'O\'chirish', style: 'destructive', onPress: executeDelete },
-                ]
-              );
-            }
-          }}
-        >
-          <Ionicons name="trash-outline" size={20} color={THEME.colors.alertRed} />
-          <Text style={[styles.profileActionText, { color: THEME.colors.alertRed }]}>{t.deleteAccount}</Text>
-        </TouchableOpacity>
-
-        {/* Trusttag Brand Footer */}
-        <View style={styles.brandFooter}>
-          <Image
-            source={require('../../assets/logo-mark.png')}
-            style={{ width: 28, height: 34, opacity: 0.85, marginBottom: 4 }}
-            resizeMode="contain"
+        <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
+          <ListRow
+            icon="package"
+            title={t.profileMyListings}
+            trailing={listingCount > 0 ? <Text variant="label" tone="muted">{listingCount}</Text> : undefined}
+            onPress={() => router.navigate({ pathname: '/my-trades', params: { view: 'products' } })}
           />
-          <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-            <Text style={{ fontSize: 15, fontWeight: '800', color: '#073B63' }}>Trust</Text>
-            <Text style={{ fontSize: 15, fontWeight: '800', color: '#19AB60' }}>tag</Text>
-          </View>
-          <Text style={styles.brandFooterSlogan}>{t.psSlogan}</Text>
-          <Text style={styles.brandFooterVersion}>{t.psVersion} 1.0.0 • Safe-Hold</Text>
+          <Divider inset={56} />
+          <ListRow
+            icon="inbox"
+            title={t.myTrades}
+            trailing={unreadMessagesTotal > 0 ? <Badge count={unreadMessagesTotal} /> : undefined}
+            onPress={() => router.navigate('/my-trades')}
+          />
+          <Divider inset={56} />
+          <ListRow icon="wallet" title={t.tabWallet} onPress={() => openWallet()} />
+          <Divider inset={56} />
+          <ListRow
+            icon="bell"
+            title={t.hdrNotifications}
+            trailing={unreadNotifications > 0 ? <Badge count={unreadNotifications} /> : undefined}
+            onPress={() => openNotifications()}
+          />
         </View>
 
-        <View style={{ height: 90 }} />
+        <View
+          style={{
+            marginTop: space.xl,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.line,
+          }}
+        >
+          <ListRow icon="globe" title={t.pfLanguage} subtitle={langName} onPress={() => setLangOpen(true)} />
+          <Divider inset={56} />
+          <ListRow
+            icon="pin"
+            title={t.hdrLocation}
+            subtitle={selectedRegion ? displayLocationName : t.pfLocationAll}
+            onPress={() => openLocationPicker()}
+          />
+          <Divider inset={56} />
+          <ListRow
+            icon="info"
+            title={t.pfHelp}
+            subtitle={t.pfHelpSub}
+            onPress={() => Linking.openURL(`https://t.me/${BOT}`)}
+          />
+          {currentUser.isAdmin ? (
+            <>
+              <Divider inset={56} />
+              <ListRow icon="shield" title={t.hdrAdmin} onPress={() => openAdmin()} />
+            </>
+          ) : null}
+        </View>
+
+        <View
+          style={{
+            marginTop: space.xl,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.line,
+          }}
+        >
+          <ListRow icon="logout" title={t.logout} destructive chevron={false} onPress={() => logout()} />
+        </View>
+
+        <View style={{ marginTop: space.xxl, paddingHorizontal: space.lg, gap: space.sm }}>
+          <ListRow
+            icon="trash"
+            title={t.deleteAccount}
+            destructive
+            chevron={false}
+            onPress={() => setDeleteOpen(true)}
+            style={{ backgroundColor: 'transparent', paddingHorizontal: 0 }}
+          />
+          <Text variant="small" tone="muted">
+            {`TrustTag · ${t.psVersion} ${version}`}
+          </Text>
+        </View>
       </ScrollView>
-        )}
-      </View>
-    </SafeAreaView>
+
+      <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={t.pfLanguage}>
+        {LANGUAGES.map((l, i) => (
+          <React.Fragment key={l.code}>
+            {i > 0 ? <Divider /> : null}
+            <ListRow
+              title={l.name}
+              chevron={false}
+              trailing={l.code === lang ? <Icon name="check" size={20} color={colors.ink} /> : undefined}
+              onPress={() => {
+                setLang(l.code);
+                setLangOpen(false);
+              }}
+              accessibilityLabel={l.name}
+            />
+          </React.Fragment>
+        ))}
+      </Sheet>
+
+      <Sheet visible={deleteOpen} onClose={() => !deleting && setDeleteOpen(false)} title={t.pfDeleteTitle} dismissible={!deleting}>
+        <Text variant="body" tone="muted" style={{ marginBottom: space.xl }}>
+          {t.pfDeleteBody}
+        </Text>
+        <Button label={t.pfDeleteConfirm} variant="danger" fullWidth loading={deleting} onPress={confirmDelete} />
+        <Button
+          label={t.pfCancel}
+          variant="quiet"
+          fullWidth
+          disabled={deleting}
+          onPress={() => setDeleteOpen(false)}
+          style={{ marginTop: space.sm }}
+        />
+      </Sheet>
+    </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  identity: { flexDirection: 'row', alignItems: 'center' },
+  identityText: { flex: 1, minWidth: 0 },
+});

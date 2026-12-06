@@ -29,7 +29,7 @@ Checks for every sub-phase:
 | 5.7 | Savdolarim inbox | ✅ |
 | 5.8 | Wallet ("the vault") | ✅ |
 | 5.9 | Sell flow | ✅ |
-| 5.10 | Profile + my listings | ☐ |
+| 5.10 | Profile + my listings | ✅ |
 | 5.11 | Notifications | ☐ |
 | 5.12 | Remaining modals | ☐ |
 | 5.13 | Payment + Auth | ☐ |
@@ -353,6 +353,14 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Icons available (`design/Icon.tsx`): package, inbox, wallet, bell, globe, pin, info, shield, logout, trash, edit, user, star, chat. Nothing else; add an SVG there if needed.
 - Leave the dead `profile*`/`guest*`/`trustCounter*` styles in screenStyles.ts for 5.14 cleanup, as was done before.
 - Commit: `feat(mobile): phase 5.10 profile`
+
+**Hand-off from 5.10:**
+- `ProfileScreen` is fully rewritten on `Screen` + `Header` (no title). The identity block sits on the paper with no card: 64 px `Avatar`, the name as `Text variant="title"`, and "N ta savdo · aʼzo YYYY" (`pfTrades`/`pfMemberSince`) from `userProfileData`, which only counts when `userProfileData.id === currentUser.id`; a `Skeleton` shows until then. The edit `IconButton` opens `openEditProfile()`.
+- There are three hairline-bordered groups of `ListRow`s with inset `Divider`s. (1) Mening eʼlonlarim · N → `/my-trades` view products, Savdolarim (+ `Badge` unreadMessagesTotal), Hamyon, Bildirishnomalar (+ `Badge` unreadNotifications). (2) Til → a `Sheet` with three endonym rows and a check on the current one (no flags), Joylashuv (subtitle: region or `pfLocationAll`) → `openLocationPicker()`, Yordam → `https://t.me/<EXPO_PUBLIC_TELEGRAM_BOT_USERNAME>`, Admin (only for admins). (3) Chiqish (destructive).
+- Delete account is a quiet transparent destructive row under the groups. It opens a confirm `Sheet` (danger + quiet buttons, not dismissible while loading) → `api.deleteAccount()` → toast `pfDeleted` → `logout()`. A server error whose message contains "active" maps to `pfDeleteBlocked`; anything else maps to `pfDeleteError`. No `Alert` or `window.confirm` is left. The footer reads "TrustTag · Versiya x.y.z" from `expo-constants`.
+- Dropped: favourites ("My Saved Watchlist"), reviews, switch account, add product, and the Trust/tag guest logo. **Favourites now have no UI anywhere** (`favoriteProducts`/`fetchFavorites` stay in ShopDataContext, unused). A "Saqlanganlar" row can come back later if wanted. The guest state is `EmptyState icon="user"`.
+- i18n: added 14 `pf*` keys (uz/ru/en) after `spUpdated`. The Text primitive uses `tone="muted"`, not `color`.
+- Dead `profile*`/`guest*`/`trustCounter*` styles stay in screenStyles.ts for 5.14.
 
 ### 5.11 Notifications (`NotificationModal`)
 - Full-height sheet, grouped by day, unread rows have an ink dot and 600 title. Each row says what happened and tapping goes to the thing (trade, product). "Hammasini oʻqilgan deb belgilash" quiet button. Strip emoji that the server puts in titles (e.g. `💬 `) at render time, server unchanged.
