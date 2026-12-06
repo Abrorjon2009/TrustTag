@@ -28,7 +28,7 @@ Checks for every sub-phase:
 | 5.6 | Trade room (plum panel + chat) | ✅ |
 | 5.7 | Savdolarim inbox | ✅ |
 | 5.8 | Wallet ("the vault") | ✅ |
-| 5.9 | Sell flow | ☐ |
+| 5.9 | Sell flow | ✅ |
 | 5.10 | Profile + my listings | ☐ |
 | 5.11 | Notifications | ☐ |
 | 5.12 | Remaining modals | ☐ |
@@ -329,6 +329,14 @@ These are assigned to sub-phases below; each must respect reduce-motion.
 - Photo-first: step one is the photo picker (big tap area, reorder by long-press if cheap), then title/price/category/description/delivery on one scrolling form with a sticky live preview card (idea 9) on wide screens and a "Koʻrinishi" toggle on phones.
 - No numbered steps; progress is implied by the saffron button label ("Rasmlarni qoʻshish" → "E'lonni joylash").
 - Commit: `feat(mobile): phase 5.9 sell flow`
+
+**Hand-off from 5.9:**
+- `AddProductModal` is fully rewritten (same props, so `AppModalsContext` is unchanged). Photo-first: a big drop zone, then a cover image + thumb strip. Tapping a thumb makes it the cover (the cheap reorder; no long-press drag). An × removes; capped at 8 (`MAX_PHOTOS`). Then a single scrolling form: kind chips, title, price (grouped digits) + pricing chips, category, condition (physical only), description, location ListRows → `Sheet` pickers, methods, reach, payer, and contact switches.
+- Live preview (idea 9) reuses `ProductCard` with a draft product. On web ≥960 px it is a sticky 280 px column beside the form (maxWidth 560); below that a quiet "Koʻrinishi" header toggle swaps the form for the preview.
+- The saffron footer button carries progress: "Rasmlarni qoʻshish" (opens the picker) until there is a photo, then "E'lonni joylash" / "Saqlash". Validation is inline after the first attempt + a toast; save errors are inline + a toast. No `Alert` is left in this modal.
+- Location ids are nullable with effective fallbacks, so loading regions never resets the form. The payload logic (deliveryScope ONLINE_ONLY / CUSTOM / WHOLE_COUNTRY, customReach, item*Id) is unchanged.
+- i18n: added 49 `sp*` keys (uz/ru/en) next to the `wl*` block. The existing seller-profile `sp*` keys (spNotFound…spAnonymous) are a different set; do not confuse them. The old modal had hardcoded uz Alert strings, so no keys were orphaned.
+- The sell tab route is still a null placeholder whose tab button opens the modal (unchanged).
 
 ### 5.10 Profile + my listings (`ProfileScreen`, `EditProfileModal` entry)
 - Header: avatar, name (Piazzolla 28), "N ta savdo · aʼzo 2026-dan", edit icon.

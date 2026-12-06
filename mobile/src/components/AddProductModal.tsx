@@ -1,24 +1,30 @@
-import React, { useState, useEffect } from 'react';
+// Sell flow (phase 5.9). Photo-first: the screen opens on one big photo tap area,
+// then a single scrolling form. No numbered steps; the saffron button label carries
+// the progress ("Add photos" -> "Publish"). A live feed-card preview sits in a side
+// column on wide web windows and behind a "Preview" toggle everywhere else.
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
   Modal,
-  TextInput,
-  TouchableOpacity,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
-  Image,
-  ActivityIndicator,
-  Alert,
+  View,
+  useWindowDimensions,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { THEME } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Product } from '../types';
+import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLocation } from '../context/LocationContext';
-import { api } from '../api/client';
+import { useTranslation } from '../locales/i18n';
+import { Icon, IconName, motion, useTheme } from '../design';
+import { Button, Chip, IconButton, Input, ListRow, Sheet, Text, useToast } from './ui';
+import { ProductCard } from './ProductCard';
 import { WebModalFrame } from './WebModalFrame';
 
 interface AddProductModalProps {
@@ -28,45 +34,106 @@ interface AddProductModalProps {
   onProductCreated: () => void;
 }
 
+type ProductType = 'PHYSICAL' | 'ONLINE';
+type Condition = 'BRAND_NEW' | 'LIKE_NEW' | 'USED_GOOD' | 'USED_FAIR';
+type PricingType = 'FIXED' | 'NEGOTIABLE' | 'TRADE_SWAP';
+type DeliveryPayer = 'FREE_DELIVERY' | 'BUYER_PAYS' | 'NEGOTIABLE';
+type PickerKind = 'region' | 'district' | 'city';
+
+// Category ids are stored as-is on the product; labels come from i18n.
+const CATEGORIES = [
+  { id: 'Electronics', key: 'catElectronics' },
+  { id: 'Phones & Tablets', key: 'catPhones' },
+  { id: 'Computers', key: 'catLaptops' },
+  { id: 'Gaming & Digital Accounts', key: 'catGaming' },
+  { id: 'Online Only', key: 'catDigital' },
+  { id: 'Home & Appliances', key: 'catHome' },
+  { id: 'Clothing & Accessories', key: 'catFashion' },
+  { id: 'Vehicles & Parts', key: 'catMotors' },
+] as const;
+
+const CONDITIONS: { id: Condition; key: string }[] = [
+  { id: 'BRAND_NEW', key: 'condNew' },
+  { id: 'LIKE_NEW', key: 'condLikeNew' },
+  { id: 'USED_GOOD', key: 'condGood' },
+  { id: 'USED_FAIR', key: 'condFair' },
+];
+
+const PRICING: { id: PricingType; key: string }[] = [
+  { id: 'FIXED', key: 'fixedPrice' },
+  { id: 'NEGOTIABLE', key: 'negotiable' },
+  { id: 'TRADE_SWAP', key: 'tradeSwap' },
+];
+
+const METHODS: { id: string; key: string; icon: IconName }[] = [
+  { id: 'IN_PERSON_MEETUP', key: 'pdMethodMeetup', icon: 'user' },
+  { id: 'COURIER', key: 'pdMethodCourier', icon: 'truck' },
+  { id: 'POST_MAIL', key: 'pdMethodPost', icon: 'package' },
+];
+
+const PAYERS: { id: DeliveryPayer; key: string }[] = [
+  { id: 'FREE_DELIVERY', key: 'pdPayerFree' },
+  { id: 'BUYER_PAYS', key: 'pdPayerBuyer' },
+  { id: 'NEGOTIABLE', key: 'pdPayerNegotiable' },
+];
+
+/** Wide web windows get the two-column layout with a sticky preview. */
+const WIDE_BREAKPOINT = 960;
+const MAX_PHOTOS = 8;
+
+const groupDigits = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+const Field: React.FC<{ label: string; gap: number; children: React.ReactNode }> = ({ label, gap, children }) => (
+  <View style={{ gap }}>
+    <Text variant="label" tone="muted">
+      {label}
+    </Text>
+    {children}
+  </View>
+);
+
 export const AddProductModal: React.FC<AddProductModalProps> = ({
   visible,
-  editingProduct = null,
+  editingProduct,
   onClose,
   onProductCreated,
 }) => {
+  const { t } = useTranslation();
+  const tr = t as unknown as Record<string, string>;
+  const { colors, fonts, radii, space } = useTheme();
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
+  const { width } = useWindowDimensions();
+  const wide = Platform.OS === 'web' && width >= WIDE_BREAKPOINT;
   const { currentUser } = useAuth();
   const { regions } = useLocation();
 
-  // Basic Details
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('Electronics');
   const [subcategory, setSubcategory] = useState('Phones & Tablets');
-  const [price, setPrice] = useState('');
-  const [pricingType, setPricingType] = useState<'FIXED' | 'NEGOTIABLE' | 'TRADE_SWAP'>('FIXED');
+  const [price, setPrice] = useState(''); // digits only
+  const [pricingType, setPricingType] = useState<PricingType>('FIXED');
   const [showPhone, setShowPhone] = useState(true);
   const [showEmail, setShowEmail] = useState(false);
-  const [images, setImages] = useState<string[]>([
-    'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600',
-  ]);
-
-  // Product Type
-  const [productType, setProductType] = useState<'PHYSICAL' | 'ONLINE'>('PHYSICAL');
-  const [condition, setCondition] = useState<'BRAND_NEW' | 'LIKE_NEW' | 'USED_GOOD' | 'USED_FAIR'>('LIKE_NEW');
-
-  // Item Current Location
-  const [itemRegionId, setItemRegionId] = useState<number>(regions[0]?.id || 4);
-  const [itemDistrictId, setItemDistrictId] = useState<number>(regions[0]?.districts?.[0]?.id || 1);
-  const [itemCityId, setItemCityId] = useState<number>(regions[0]?.districts?.[0]?.cities?.[0]?.id || 1);
-
-  // Delivery Reach
+  const [images, setImages] = useState<string[]>([]);
+  const [productType, setProductType] = useState<ProductType>('PHYSICAL');
+  const [condition, setCondition] = useState<Condition>('LIKE_NEW');
+  // null = "first available" so the form never resets when regions finish loading.
+  const [itemRegionId, setItemRegionId] = useState<number | null>(null);
+  const [itemDistrictId, setItemDistrictId] = useState<number | null>(null);
+  const [itemCityId, setItemCityId] = useState<number | null>(null);
   const [isWholeCountry, setIsWholeCountry] = useState(true);
-  const [selectedReachRegionIds, setSelectedReachRegionIds] = useState<number[]>([regions[0]?.id || 4]);
-  const [deliveryPayer, setDeliveryPayer] = useState<'FREE_DELIVERY' | 'BUYER_PAYS' | 'NEGOTIABLE'>('BUYER_PAYS');
+  const [reachRegionIds, setReachRegionIds] = useState<number[]>([]);
+  const [deliveryPayer, setDeliveryPayer] = useState<DeliveryPayer>('BUYER_PAYS');
   const [deliveryMethods, setDeliveryMethods] = useState<string[]>(['IN_PERSON_MEETUP', 'COURIER']);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [picker, setPicker] = useState<PickerKind | null>(null);
 
   const resetForm = () => {
     setTitle('');
@@ -77,118 +144,137 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setPricingType('FIXED');
     setShowPhone(true);
     setShowEmail(false);
-    setImages(['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=600']);
+    setImages([]);
     setProductType('PHYSICAL');
     setCondition('LIKE_NEW');
+    setItemRegionId(null);
+    setItemDistrictId(null);
+    setItemCityId(null);
     setIsWholeCountry(true);
+    setReachRegionIds([]);
     setDeliveryPayer('BUYER_PAYS');
     setDeliveryMethods(['IN_PERSON_MEETUP', 'COURIER']);
-    if (regions && regions.length > 0) {
-      const firstReg = regions[0];
-      setItemRegionId(firstReg.id);
-      setSelectedReachRegionIds([firstReg.id]);
-      if (firstReg.districts?.[0]) {
-        setItemDistrictId(firstReg.districts[0].id);
-        if (firstReg.districts[0].cities?.[0]) {
-          setItemCityId(firstReg.districts[0].cities[0].id);
-        }
-      }
-    }
   };
 
-  // Prefill when editing or sync defaults when opening
   useEffect(() => {
     if (!visible) return;
-    if (editingProduct) {
-      setTitle(editingProduct.title || '');
-      setDescription(editingProduct.description || '');
-      setCategory(editingProduct.category || 'Electronics');
-      setSubcategory(editingProduct.subcategory || 'General');
-      setPrice(String(Math.round(editingProduct.price)));
-      setPricingType(editingProduct.pricingType || 'FIXED');
-      setShowPhone(Boolean(editingProduct.showPhone));
-      setShowEmail(Boolean(editingProduct.showEmail));
-      setImages(editingProduct.images?.length ? editingProduct.images : []);
-      setProductType(editingProduct.productType || 'PHYSICAL');
-      setCondition((editingProduct.condition as any) || 'LIKE_NEW');
-      setIsWholeCountry(editingProduct.deliveryScope !== 'CUSTOM');
-      setDeliveryPayer(editingProduct.deliveryPayer || 'BUYER_PAYS');
-      setDeliveryMethods(editingProduct.deliveryMethods?.length ? editingProduct.deliveryMethods : ['IN_PERSON_MEETUP']);
-      if (editingProduct.itemRegionId) setItemRegionId(editingProduct.itemRegionId);
-      if (editingProduct.itemDistrictId) setItemDistrictId(editingProduct.itemDistrictId);
-      if (editingProduct.itemCityId) setItemCityId(editingProduct.itemCityId);
-      if (editingProduct.deliveryReach?.length) {
-        setSelectedReachRegionIds(
-          editingProduct.deliveryReach.map((r) => r.regionId).filter(Boolean) as number[]
-        );
-      }
-    } else {
+    setAttempted(false);
+    setSubmitError('');
+    setPreviewOpen(false);
+    setPicker(null);
+    if (!editingProduct) {
       resetForm();
+      return;
     }
-  }, [visible, editingProduct, regions]);
+    const p = editingProduct;
+    setTitle(p.title || '');
+    setDescription(p.description || '');
+    setCategory(p.category || 'Electronics');
+    setSubcategory(p.subcategory || 'General');
+    setPrice(p.price ? String(Math.round(p.price)) : '');
+    setPricingType((p.pricingType as PricingType) || 'FIXED');
+    setShowPhone(p.showPhone ?? true);
+    setShowEmail(p.showEmail ?? false);
+    setImages(Array.isArray(p.images) ? p.images : []);
+    setProductType((p.productType as ProductType) || 'PHYSICAL');
+    setCondition(p.condition && p.condition !== 'FOR_PARTS' ? p.condition : 'LIKE_NEW');
+    setItemRegionId(p.itemRegionId ?? null);
+    setItemDistrictId(p.itemDistrictId ?? null);
+    setItemCityId(p.itemCityId ?? null);
+    setIsWholeCountry(p.deliveryScope !== 'CUSTOM');
+    setReachRegionIds((p.deliveryReach ?? []).map((r) => r.regionId).filter(Boolean) as number[]);
+    setDeliveryPayer((p.deliveryPayer as DeliveryPayer) || 'BUYER_PAYS');
+    setDeliveryMethods(
+      p.deliveryMethods?.length
+        ? p.deliveryMethods.filter((m) => m !== 'ONLINE_DELIVERY')
+        : ['IN_PERSON_MEETUP']
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, editingProduct]);
 
-  const toggleMethod = (method: string) => {
-    if (deliveryMethods.includes(method)) {
-      setDeliveryMethods(deliveryMethods.filter((m) => m !== method));
-    } else {
-      setDeliveryMethods([...deliveryMethods, method]);
-    }
+  // Effective location: the chosen ids, falling back to the first option at each level.
+  const region = regions.find((r) => r.id === itemRegionId) ?? regions[0];
+  const district = region?.districts?.find((d) => d.id === itemDistrictId) ?? region?.districts?.[0];
+  const city = district?.cities?.find((c) => c.id === itemCityId) ?? district?.cities?.[0];
+
+  const isPhysical = productType === 'PHYSICAL';
+  const cleanedPrice = parseFloat(price.replace(/[^\d.]/g, ''));
+
+  const errors = {
+    photos: images.length === 0 ? t.spErrPhotos : '',
+    title: !title.trim() ? t.spErrTitle : '',
+    price: isNaN(cleanedPrice) || cleanedPrice <= 0 ? t.spErrPrice : '',
+    description: !description.trim() ? t.spErrDesc : '',
   };
+  const firstError = errors.photos || errors.title || errors.price || errors.description;
+  const shownError = (key: keyof typeof errors) => (attempted ? errors[key] : '');
 
-  const toggleReachRegion = (regId: number) => {
-    if (selectedReachRegionIds.includes(regId)) {
-      setSelectedReachRegionIds(selectedReachRegionIds.filter((id) => id !== regId));
-    } else {
-      setSelectedReachRegionIds([...selectedReachRegionIds, regId]);
-    }
-  };
-
-  const handlePickImage = async () => {
+  const pickImages = async () => {
+    if (isUploading || images.length >= MAX_PHOTOS) return;
     try {
-      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permissionResult.granted) {
-        alert('Permission to access photos is needed to upload product images.');
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        toast.show(t.spPhotoPermission, { tone: 'danger' });
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsMultipleSelection: true,
+        selectionLimit: MAX_PHOTOS - images.length,
         quality: 0.8,
       });
+      if (result.canceled || !result.assets?.length) return;
 
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setIsUploadingImages(true);
+      setIsUploading(true);
+      let failed = 0;
+      for (const asset of result.assets.slice(0, MAX_PHOTOS - images.length)) {
         try {
-          for (const asset of result.assets) {
-            try {
-              const uploaded = await api.uploadImage(asset.uri, asset.fileName || 'product.jpg');
-              setImages((prev) => [...prev, uploaded.url]);
-            } catch (uploadErr) {
-              Alert.alert('Rasm yuklash xatosi', 'Rasm serverga yuklanmadi.');
-            }
-          }
-        } finally {
-          setIsUploadingImages(false);
+          const uploaded = await api.uploadImage(asset.uri, asset.fileName || 'product.jpg');
+          if (uploaded?.url) setImages((prev) => [...prev, uploaded.url]);
+          else failed += 1;
+        } catch {
+          failed += 1;
         }
       }
-    } catch (err: any) {
-      console.error('Image picker error:', err);
+      if (failed > 0) toast.show(t.spUploadError, { tone: 'danger' });
+    } catch {
+      toast.show(t.spUploadError, { tone: 'danger' });
+    } finally {
+      setIsUploading(false);
     }
   };
 
-  const handleRemoveImage = (index: number) => {
+  const makeCover = (index: number) => {
+    if (index === 0) return;
+    setImages((prev) => [prev[index], ...prev.filter((_, i) => i !== index)]);
+  };
+
+  const removeImage = (index: number) => {
     setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleCreate = async () => {
-    const cleanedPrice = parseFloat(price.replace(/[^\d.]/g, ''));
-    if (!title.trim() || !description.trim() || isNaN(cleanedPrice) || cleanedPrice <= 0) {
-      Alert.alert('Diqqat', 'Iltimos, sarlavha, tavsif va to\'g\'ri narxni kiriting.');
+  const toggleMethod = (id: string) => {
+    setDeliveryMethods((prev) => (prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]));
+  };
+
+  const toggleReachRegion = (id: number) => {
+    setReachRegionIds((prev) => (prev.includes(id) ? prev.filter((r) => r !== id) : [...prev, id]));
+  };
+
+  const handleSubmit = async () => {
+    if (images.length === 0) {
+      pickImages();
       return;
     }
-
+    setAttempted(true);
+    setSubmitError('');
+    if (firstError) {
+      setPreviewOpen(false);
+      toast.show(firstError, { tone: 'danger' });
+      return;
+    }
     if (!currentUser) {
-      Alert.alert('Diqqat', 'Iltimos, avval tizimga kiring.');
+      setSubmitError(t.spErrAuth);
       return;
     }
 
@@ -201,764 +287,613 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
         category,
         subcategory,
         productType,
-        condition: productType === 'PHYSICAL' ? condition : null,
+        condition: isPhysical ? condition : null,
         price: cleanedPrice,
         pricingType,
         showPhone,
         showEmail,
         images,
         deliveryPayer,
-        deliveryMethods: productType === 'ONLINE' ? ['ONLINE_DELIVERY'] : deliveryMethods,
+        deliveryMethods: isPhysical ? deliveryMethods : ['ONLINE_DELIVERY'],
       };
 
-      if (productType === 'ONLINE') {
+      if (!isPhysical) {
         payload.deliveryScope = 'ONLINE_ONLY';
       } else {
-        if (isWholeCountry) {
-          payload.deliveryScope = 'WHOLE_COUNTRY';
-        } else {
-          payload.deliveryScope = 'CUSTOM';
-          payload.customReach = selectedReachRegionIds.map((regId) => ({
-            regionId: regId,
-            isEntireRegion: true,
-          }));
+        const custom = !isWholeCountry && reachRegionIds.length > 0;
+        payload.deliveryScope = custom ? 'CUSTOM' : 'WHOLE_COUNTRY';
+        if (custom) {
+          payload.customReach = reachRegionIds.map((regionId) => ({ regionId, isEntireRegion: true }));
         }
-        payload.itemRegionId = itemRegionId;
-        payload.itemDistrictId = itemDistrictId;
-        payload.itemCityId = itemCityId;
+        payload.itemRegionId = region?.id ?? null;
+        payload.itemDistrictId = district?.id ?? null;
+        payload.itemCityId = city?.id ?? null;
       }
 
       if (editingProduct) {
         await api.updateProduct(editingProduct.id, payload);
-        Alert.alert('Muvaffaqiyatli', 'E\'lon muvaffaqiyatli yangilandi!');
+        toast.show(t.spUpdated, { tone: 'success' });
       } else {
         await api.createProduct(payload);
-        Alert.alert('Muvaffaqiyatli', 'E\'lon muvaffaqiyatli joylashtirildi!');
+        toast.show(t.spCreated, { tone: 'success' });
         resetForm();
       }
       onProductCreated();
       onClose();
     } catch (err: any) {
-      Alert.alert('Xatolik', `E'lonni saqlab bo'lmadi: ${err.message}`);
+      const msg = err?.message || t.spSaveError;
+      setSubmitError(msg);
+      toast.show(msg, { tone: 'danger' });
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const selectedRegionObj = regions.find((r) => r.id === itemRegionId);
-  const availableDistricts = selectedRegionObj?.districts || [];
-  const selectedDistrictObj = availableDistricts.find((d) => d.id === itemDistrictId);
-  const availableCities = selectedDistrictObj?.cities || [];
+  // ---- Preview -----------------------------------------------------------------
 
-  return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <WebModalFrame>
-      <View style={styles.container}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-            <Ionicons name="close" size={24} color={THEME.colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>{editingProduct ? 'E\'lonni Tahrirlash' : 'Yangi E\'lon Berish'}</Text>
-          <TouchableOpacity
-            style={[styles.postButton, (isSubmitting || isUploadingImages) && { opacity: 0.6 }]}
-            onPress={handleCreate}
-            disabled={isSubmitting || isUploadingImages}
+  const draft = useMemo(
+    () =>
+      ({
+        id: editingProduct?.id ?? 'draft',
+        sellerId: currentUser?.id ?? '',
+        title: title.trim() || t.spPreviewUntitled,
+        description,
+        category,
+        subcategory,
+        productType,
+        condition: isPhysical ? condition : null,
+        price: isNaN(cleanedPrice) ? 0 : cleanedPrice,
+        pricingType,
+        showPhone,
+        showEmail,
+        deliveryScope: isPhysical ? (isWholeCountry ? 'WHOLE_COUNTRY' : 'CUSTOM') : 'ONLINE_ONLY',
+        deliveryPayer,
+        deliveryMethods,
+        status: 'AVAILABLE',
+        images,
+        createdAt: editingProduct?.createdAt ?? new Date().toISOString(),
+        seller: {
+          id: currentUser?.id ?? '',
+          fullName: currentUser?.fullName ?? '',
+          isPhoneVerified: false,
+          successfulSalesCount: 0,
+        },
+      }) as unknown as Product,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [title, description, category, productType, condition, cleanedPrice, pricingType, images, currentUser, isWholeCountry, t]
+  );
+
+  const previewMeta = [
+    isPhysical ? tr[CONDITIONS.find((c) => c.id === condition)?.key ?? ''] : t.pdMethodOnline,
+    isPhysical ? city?.name || district?.name || region?.name : null,
+    tr[PRICING.find((p) => p.id === pricingType)?.key ?? ''],
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const renderPreview = () => (
+    <View style={{ gap: space.md }}>
+      <Text variant="label" tone="muted">
+        {t.spPreviewNote}
+      </Text>
+      <View style={{ width: 220, maxWidth: '100%' }}>
+        <ProductCard product={draft} onPress={() => {}} />
+      </View>
+      <Text variant="small" tone="muted">
+        {previewMeta}
+      </Text>
+    </View>
+  );
+
+  // ---- Photos ------------------------------------------------------------------
+
+  const renderPhotos = () => {
+    if (images.length === 0) {
+      return (
+        <View style={{ gap: space.xs }}>
+          <Pressable
+            onPress={pickImages}
+            disabled={isUploading}
+            accessibilityRole="button"
+            accessibilityLabel={t.spAddPhotos}
+            style={({ pressed }) => [
+              styles.dropZone,
+              {
+                borderColor: shownError('photos') ? colors.danger : colors.lineStrong,
+                borderRadius: radii.lg,
+                backgroundColor: pressed ? colors.line : colors.surface,
+                gap: space.sm,
+                padding: space.xl,
+              },
+            ]}
           >
-            {isSubmitting ? (
-              <ActivityIndicator size="small" color="#FFF" />
-            ) : (
-              <Text style={styles.postButtonText}>{editingProduct ? 'Saqlash' : 'Joylashtirish'}</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-          {/* Product Type Switcher */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>1. What kind of item are you listing?</Text>
-            <View style={styles.typeSwitcher}>
-              <TouchableOpacity
-                style={[styles.typeBtn, productType === 'PHYSICAL' && styles.typeBtnActive]}
-                onPress={() => setProductType('PHYSICAL')}
-              >
-                <Ionicons
-                  name="cube-outline"
-                  size={20}
-                  color={productType === 'PHYSICAL' ? THEME.colors.primary : THEME.colors.textSecondary}
-                />
-                <Text style={[styles.typeBtnText, productType === 'PHYSICAL' && styles.typeBtnTextActive]}>
-                  Physical Product
-                </Text>
-                <Text style={styles.typeBtnSub}>Phones, Gear, Laptops</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.typeBtn, productType === 'ONLINE' && styles.typeBtnActive]}
-                onPress={() => setProductType('ONLINE')}
-              >
-                <Ionicons
-                  name="cloud-outline"
-                  size={20}
-                  color={productType === 'ONLINE' ? THEME.colors.primary : THEME.colors.textSecondary}
-                />
-                <Text style={[styles.typeBtnText, productType === 'ONLINE' && styles.typeBtnTextActive]}>
-                  Online / Digital
-                </Text>
-                <Text style={styles.typeBtnSub}>Game Accts, Keys, Codes</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Basic Details */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>2. Item Details</Text>
-
-            {/* Photos Uploader */}
-            <Text style={styles.inputLabel}>Product Photos (Main cover + Additional)</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photoList}>
-              <TouchableOpacity style={styles.addPhotoBox} onPress={handlePickImage} disabled={isUploadingImages}>
-                {isUploadingImages ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} />
-                ) : (
-                  <>
-                    <Ionicons name="camera-outline" size={24} color={THEME.colors.primary} />
-                    <Text style={styles.addPhotoText}>+ Photos</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-              {images.map((uri, idx) => (
-                <View key={idx} style={styles.uploadedPhotoBox}>
-                  <Image source={{ uri }} style={styles.uploadedPhoto} />
-                  {idx === 0 && (
-                    <View style={styles.mainCoverTag}>
-                      <Text style={styles.mainCoverText}>Cover</Text>
-                    </View>
-                  )}
-                  <TouchableOpacity
-                    style={styles.deletePhotoBtn}
-                    onPress={() => handleRemoveImage(idx)}
-                  >
-                    <Ionicons name="close" size={12} color="#FFF" />
-                  </TouchableOpacity>
-                </View>
-              ))}
-            </ScrollView>
-
-            <Text style={styles.inputLabel}>Product Title *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Sony PlayStation 5 with 2 Controllers"
-              value={title}
-              onChangeText={setTitle}
-            />
-
-            <Text style={styles.inputLabel}>Category</Text>
-            <View style={styles.catRow}>
-              {[
-                'Electronics',
-                'Computers',
-                'Gaming & Digital Accounts',
-                'Home & Appliances',
-                'Clothing & Accessories',
-                'Vehicles & Parts',
-                'Phones & Tablets',
-                'Online Only',
-              ].map((cat) => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.catChip, category === cat && styles.catChipActive]}
-                  onPress={() => setCategory(cat)}
-                >
-                  <Text style={[styles.catChipText, category === cat && styles.catChipTextActive]}>{cat}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.inputLabel}>Narxi (so'm / UZS) *</Text>
-            <View style={styles.priceRow}>
-              <TextInput
-                style={[styles.input, styles.priceInput]}
-                placeholder="1 200 000"
-                keyboardType="numeric"
-                value={price}
-                onChangeText={setPrice}
-              />
-              <View style={styles.pricingTypeGroup}>
-                {(['FIXED', 'NEGOTIABLE', 'TRADE_SWAP'] as const).map((type) => (
-                  <TouchableOpacity
-                    key={type}
-                    style={[styles.pricingTypeChip, pricingType === type && styles.pricingTypeChipActive]}
-                    onPress={() => setPricingType(type)}
-                  >
-                    <Text
-                      style={[
-                        styles.pricingTypeChipText,
-                        pricingType === type && styles.pricingTypeChipTextActive,
-                      ]}
-                    >
-                      {type === 'FIXED' ? 'Fixed' : type === 'NEGOTIABLE' ? 'Negotiable' : 'Swap'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            {productType === 'PHYSICAL' && (
+            {isUploading ? (
               <>
-                <Text style={styles.inputLabel}>Item Condition</Text>
-                <View style={styles.conditionRow}>
-                  {(['BRAND_NEW', 'LIKE_NEW', 'USED_GOOD', 'USED_FAIR'] as const).map((c) => (
-                    <TouchableOpacity
-                      key={c}
-                      style={[styles.conditionChip, condition === c && styles.conditionChipActive]}
-                      onPress={() => setCondition(c)}
-                    >
-                      <Text style={[styles.conditionText, condition === c && styles.conditionTextActive]}>
-                        {c.replace('_', ' ')}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                <ActivityIndicator color={colors.ink} />
+                <Text variant="small" tone="muted" align="center">
+                  {t.spUploading}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Icon name="camera" size={36} color={colors.ink} />
+                <Text variant="heading" align="center">
+                  {t.spAddPhotos}
+                </Text>
+                <Text variant="small" tone="muted" align="center">
+                  {t.spPhotosHint}
+                </Text>
               </>
             )}
+          </Pressable>
+          {shownError('photos') ? (
+            <Text variant="small" tone="danger">
+              {shownError('photos')}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
 
-            <Text style={styles.inputLabel}>Description *</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              placeholder="Describe condition, history, included accessories, or reasons for selling..."
-              multiline
-              numberOfLines={4}
-              value={description}
-              onChangeText={setDescription}
-            />
+    return (
+      <View style={{ gap: space.sm }}>
+        <View style={[styles.cover, { borderRadius: radii.lg, backgroundColor: colors.line }]}>
+          <Image
+            source={{ uri: images[0] }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            transition={motion.imageFade}
+            accessibilityIgnoresInvertColors
+          />
+          <View
+            style={[
+              styles.coverTag,
+              { backgroundColor: colors.ink, borderRadius: radii.pill, top: space.md, left: space.md },
+            ]}
+          >
+            <Text variant="small" tone="onInk">
+              {t.spCover}
+            </Text>
           </View>
+        </View>
 
-          {/* Location & Delivery Reach (for Physical products) */}
-          {productType === 'PHYSICAL' ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>3. Smart Location & Delivery Reach</Text>
-
-              {/* Where item is right now */}
-              <Text style={styles.inputLabel}>Viloyat / Shahar (Uchrashuv uchun)</Text>
-              <View style={styles.locationSelectorRow}>
-                {regions.map((reg) => (
-                  <TouchableOpacity
-                    key={reg.id}
-                    style={[styles.locationChip, itemRegionId === reg.id && styles.locationChipActive]}
-                    onPress={() => {
-                      setItemRegionId(reg.id);
-                      if (reg.districts?.[0]) {
-                        setItemDistrictId(reg.districts[0].id);
-                        if (reg.districts[0].cities?.[0]) {
-                          setItemCityId(reg.districts[0].cities[0].id);
-                        }
-                      }
-                    }}
-                  >
-                    <Text
-                      style={[styles.locationChipText, itemRegionId === reg.id && styles.locationChipTextActive]}
-                    >
-                      {reg.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {availableDistricts.length > 0 && (
-                <>
-                  <Text style={styles.inputLabel}>Tuman</Text>
-                  <View style={styles.locationSelectorRow}>
-                    {availableDistricts.map((dist) => (
-                      <TouchableOpacity
-                        key={dist.id}
-                        style={[styles.locationChip, itemDistrictId === dist.id && styles.locationChipActive]}
-                        onPress={() => {
-                          setItemDistrictId(dist.id);
-                          if (dist.cities?.[0]) {
-                            setItemCityId(dist.cities[0].id);
-                          }
-                        }}
-                      >
-                        <Text
-                          style={[styles.locationChipText, itemDistrictId === dist.id && styles.locationChipTextActive]}
-                        >
-                          {dist.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </>
-              )}
-
-              {availableCities.length > 0 && (
-                <>
-                  <Text style={styles.inputLabel}>Hudud / Manzil</Text>
-                  <View style={styles.locationSelectorRow}>
-                    {availableCities.map((city) => (
-                      <TouchableOpacity
-                        key={city.id}
-                        style={[styles.locationChip, itemCityId === city.id && styles.locationChipActive]}
-                        onPress={() => setItemCityId(city.id)}
-                      >
-                        <Text
-                          style={[styles.locationChipText, itemCityId === city.id && styles.locationChipTextActive]}
-                        >
-                          {city.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </>
-              )}
-
-              {/* Delivery Reach Mode */}
-              <Text style={styles.inputLabel}>Where can you deliver or send this item?</Text>
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchTitle}>Deliver to Whole Country</Text>
-                  <Text style={styles.switchSub}>You can ship or courier anywhere nationwide</Text>
-                </View>
-                <Switch
-                  value={isWholeCountry}
-                  onValueChange={setIsWholeCountry}
-                  trackColor={{ false: '#D1D5DB', true: THEME.colors.primary }}
-                />
-              </View>
-
-              {!isWholeCountry && (
-                <View style={styles.customReachBox}>
-                  <Text style={styles.customReachTitle}>Select Regions you deliver to:</Text>
-                  <View style={styles.catRow}>
-                    {regions.map((reg) => {
-                      const isSelected = selectedReachRegionIds.includes(reg.id);
-                      return (
-                        <TouchableOpacity
-                          key={reg.id}
-                          style={[styles.catChip, isSelected && styles.catChipActive]}
-                          onPress={() => toggleReachRegion(reg.id)}
-                        >
-                          <Ionicons
-                            name={isSelected ? 'checkbox' : 'square-outline'}
-                            size={14}
-                            color={isSelected ? THEME.colors.primary : THEME.colors.textSecondary}
-                            style={{ marginRight: 4 }}
-                          />
-                          <Text style={[styles.catChipText, isSelected && styles.catChipTextActive]}>
-                            {reg.name}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
-              {/* Handover Methods */}
-              <Text style={styles.inputLabel}>Handover Methods</Text>
-              <View style={styles.catRow}>
-                {[
-                  { id: 'IN_PERSON_MEETUP', label: '🤝 In-Person Meetup' },
-                  { id: 'COURIER', label: '🚚 Local Courier' },
-                  { id: 'POST_MAIL', label: '📦 Post / Mail' },
-                ].map((m) => {
-                  const isChecked = deliveryMethods.includes(m.id);
-                  return (
-                    <TouchableOpacity
-                      key={m.id}
-                      style={[styles.catChip, isChecked && styles.catChipActive]}
-                      onPress={() => toggleMethod(m.id)}
-                    >
-                      <Text style={[styles.catChipText, isChecked && styles.catChipTextActive]}>
-                        {m.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Who pays delivery */}
-              <Text style={styles.inputLabel}>Who pays for delivery?</Text>
-              <View style={styles.catRow}>
-                {[
-                  { id: 'FREE_DELIVERY', label: 'Free Delivery' },
-                  { id: 'BUYER_PAYS', label: 'Buyer Pays' },
-                  { id: 'NEGOTIABLE', label: 'Negotiable' },
-                ].map((dp) => (
-                  <TouchableOpacity
-                    key={dp.id}
-                    style={[styles.catChip, deliveryPayer === dp.id && styles.catChipActive]}
-                    onPress={() => setDeliveryPayer(dp.id as any)}
-                  >
-                    <Text style={[styles.catChipText, deliveryPayer === dp.id && styles.catChipTextActive]}>
-                      {dp.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+          {images.map((uri, index) => (
+            <View key={`${uri}-${index}`} style={styles.thumbWrap}>
+              <Pressable
+                onPress={() => makeCover(index)}
+                accessibilityRole="button"
+                accessibilityLabel={index === 0 ? t.spCover : t.spMakeCover}
+                accessibilityState={{ selected: index === 0 }}
+                style={[
+                  styles.thumb,
+                  {
+                    borderRadius: radii.md,
+                    backgroundColor: colors.line,
+                    borderColor: index === 0 ? colors.ink : 'transparent',
+                  },
+                ]}
+              >
+                <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+              </Pressable>
+              <Pressable
+                onPress={() => removeImage(index)}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel={t.spRemovePhoto}
+                style={[styles.thumbRemove, { backgroundColor: colors.ink }]}
+              >
+                <Icon name="close" size={14} color={colors.onInk} />
+              </Pressable>
             </View>
-          ) : (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>3. Online Delivery Setup</Text>
-              <View style={styles.onlineInfoBox}>
-                <Ionicons name="flash-outline" size={24} color={THEME.colors.primary} />
-                <View style={{ flex: 1, marginLeft: 10 }}>
-                  <Text style={styles.onlineInfoTitle}>Automatic Everywhere Reach</Text>
-                  <Text style={styles.onlineInfoText}>
-                    Online products (accounts, digital keys, files) are automatically available to all buyers
-                    nationwide. You will deliver credentials directly in the Safe Trade In-App Chat.
-                  </Text>
-                </View>
-              </View>
-            </View>
+          ))}
+          {images.length < MAX_PHOTOS && (
+          <Pressable
+            onPress={pickImages}
+            disabled={isUploading}
+            accessibilityRole="button"
+            accessibilityLabel={t.spAddMore}
+            style={({ pressed }) => [
+              styles.thumb,
+              styles.addTile,
+              {
+                borderRadius: radii.md,
+                borderColor: colors.lineStrong,
+                backgroundColor: pressed ? colors.line : colors.surface,
+              },
+            ]}
+          >
+            {isUploading ? (
+              <ActivityIndicator color={colors.ink} />
+            ) : (
+              <Icon name="plus" size={24} color={colors.ink} />
+            )}
+          </Pressable>
           )}
-
-          {/* Contact Visibility */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>4. Contact Info Visibility</Text>
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Show Phone Number</Text>
-                <Text style={styles.switchSub}>Allow customers to call or SMS you directly</Text>
-              </View>
-              <Switch value={showPhone} onValueChange={setShowPhone} />
-            </View>
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Show Email Address</Text>
-                <Text style={styles.switchSub}>Allow customers to send emails</Text>
-              </View>
-              <Switch value={showEmail} onValueChange={setShowEmail} />
-            </View>
-          </View>
-
-          <View style={{ height: 100 }} />
         </ScrollView>
+        {images.length > 1 ? (
+          <Text variant="small" tone="muted">
+            {t.spReorderHint}
+          </Text>
+        ) : null}
       </View>
+    );
+  };
+
+  // ---- Form --------------------------------------------------------------------
+
+  const chipRow = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: space.sm };
+
+  const renderForm = () => (
+    <View style={{ gap: space.xxl }}>
+      {renderPhotos()}
+
+      <View style={chipRow}>
+        <Chip label={t.spKindPhysical} icon="package" selected={isPhysical} onPress={() => setProductType('PHYSICAL')} />
+        <Chip label={t.spKindOnline} icon="globe" selected={!isPhysical} onPress={() => setProductType('ONLINE')} />
+      </View>
+
+      <Input
+        label={t.spTitleLabel}
+        placeholder={t.spTitlePlaceholder}
+        value={title}
+        onChangeText={setTitle}
+        maxLength={80}
+        error={shownError('title') || undefined}
+      />
+
+      <View style={{ gap: space.sm }}>
+        <Input
+          label={t.spPriceLabel}
+          placeholder="1 200 000"
+          value={groupDigits(price)}
+          onChangeText={(v) => setPrice(v.replace(/\D/g, '').slice(0, 12))}
+          keyboardType="number-pad"
+          inputMode="numeric"
+          error={shownError('price') || undefined}
+          style={{ fontFamily: fonts.bodyMedium, fontVariant: ['tabular-nums'] }}
+          trailing={
+            <Text variant="body" tone="muted">
+              {t.uiCurrency}
+            </Text>
+          }
+        />
+        <View style={chipRow}>
+          {PRICING.map((p) => (
+            <Chip key={p.id} label={tr[p.key]} selected={pricingType === p.id} onPress={() => setPricingType(p.id)} />
+          ))}
+        </View>
+      </View>
+
+      <Field label={t.spCategory} gap={space.sm}>
+        <View style={chipRow}>
+          {CATEGORIES.map((c) => (
+            <Chip key={c.id} label={tr[c.key]} selected={category === c.id} onPress={() => setCategory(c.id)} />
+          ))}
+        </View>
+      </Field>
+
+      {isPhysical ? (
+        <Field label={t.spCondition} gap={space.sm}>
+          <View style={chipRow}>
+            {CONDITIONS.map((c) => (
+              <Chip key={c.id} label={tr[c.key]} selected={condition === c.id} onPress={() => setCondition(c.id)} />
+            ))}
+          </View>
+        </Field>
+      ) : null}
+
+      <Input
+        label={t.spDescription}
+        placeholder={t.spDescPlaceholder}
+        value={description}
+        onChangeText={setDescription}
+        multiline
+        maxLength={2000}
+        error={shownError('description') || undefined}
+        style={{ minHeight: 120, paddingVertical: space.md, textAlignVertical: 'top' }}
+      />
+
+      {isPhysical ? (
+        <>
+          <Field label={t.spLocation} gap={space.xs}>
+            <View>
+              <ListRow
+                icon="pin"
+                title={region?.name ?? '—'}
+                subtitle={t.spRegion}
+                chevron
+                onPress={() => setPicker('region')}
+              />
+              <ListRow
+                icon="pin"
+                title={district?.name ?? '—'}
+                subtitle={t.spDistrict}
+                chevron
+                onPress={() => setPicker('district')}
+              />
+              {district?.cities?.length ? (
+                <ListRow
+                  icon="pin"
+                  title={city?.name ?? '—'}
+                  subtitle={t.spCity}
+                  chevron
+                  onPress={() => setPicker('city')}
+                />
+              ) : null}
+            </View>
+          </Field>
+
+          <Field label={t.spMethods} gap={space.sm}>
+            <View style={chipRow}>
+              {METHODS.map((m) => (
+                <Chip
+                  key={m.id}
+                  label={tr[m.key]}
+                  icon={deliveryMethods.includes(m.id) ? 'check' : m.icon}
+                  selected={deliveryMethods.includes(m.id)}
+                  onPress={() => toggleMethod(m.id)}
+                />
+              ))}
+            </View>
+          </Field>
+
+          <Field label={t.spReach} gap={space.sm}>
+            <View style={chipRow}>
+              <Chip label={t.wholeCountry} selected={isWholeCountry} onPress={() => setIsWholeCountry(true)} />
+              <Chip label={t.spReachCustom} selected={!isWholeCountry} onPress={() => setIsWholeCountry(false)} />
+            </View>
+            {!isWholeCountry ? (
+              <View style={chipRow}>
+                {regions.map((r) => (
+                  <Chip
+                    key={r.id}
+                    label={r.name}
+                    selected={reachRegionIds.includes(r.id)}
+                    onPress={() => toggleReachRegion(r.id)}
+                  />
+                ))}
+              </View>
+            ) : null}
+          </Field>
+
+          <Field label={t.spPayer} gap={space.sm}>
+            <View style={chipRow}>
+              {PAYERS.map((p) => (
+                <Chip
+                  key={p.id}
+                  label={tr[p.key]}
+                  selected={deliveryPayer === p.id}
+                  onPress={() => setDeliveryPayer(p.id)}
+                />
+              ))}
+            </View>
+          </Field>
+        </>
+      ) : (
+        <View style={[styles.noteRow, { gap: space.sm }]}>
+          <Icon name="info" size={18} color={colors.muted} />
+          <Text variant="small" tone="muted" style={{ flex: 1 }}>
+            {t.spOnlineNote}
+          </Text>
+        </View>
+      )}
+
+      <Field label={t.spContact} gap={space.xs}>
+        <View>
+          <ListRow
+            icon="phone"
+            title={t.spShowPhone}
+            subtitle={t.spShowPhoneHint}
+            onPress={() => setShowPhone((v) => !v)}
+            trailing={
+              <Switch
+                value={showPhone}
+                onValueChange={setShowPhone}
+                trackColor={{ false: colors.lineStrong, true: colors.ink }}
+                thumbColor={colors.surface}
+                accessibilityLabel={t.spShowPhone}
+              />
+            }
+          />
+          <ListRow
+            icon="mail"
+            title={t.spShowEmail}
+            subtitle={t.spShowEmailHint}
+            onPress={() => setShowEmail((v) => !v)}
+            trailing={
+              <Switch
+                value={showEmail}
+                onValueChange={setShowEmail}
+                trackColor={{ false: colors.lineStrong, true: colors.ink }}
+                thumbColor={colors.surface}
+                accessibilityLabel={t.spShowEmail}
+              />
+            }
+          />
+        </View>
+      </Field>
+    </View>
+  );
+
+  // ---- Location picker sheet -----------------------------------------------------
+
+  const pickerOptions: { id: number; name: string }[] =
+    picker === 'region'
+      ? regions
+      : picker === 'district'
+        ? region?.districts ?? []
+        : picker === 'city'
+          ? district?.cities ?? []
+          : [];
+  const pickerSelected = picker === 'region' ? region?.id : picker === 'district' ? district?.id : city?.id;
+  const pickerTitle = picker === 'region' ? t.spRegion : picker === 'district' ? t.spDistrict : t.spCity;
+
+  const choose = (id: number) => {
+    if (picker === 'region') {
+      setItemRegionId(id);
+      setItemDistrictId(null);
+      setItemCityId(null);
+    } else if (picker === 'district') {
+      setItemDistrictId(id);
+      setItemCityId(null);
+    } else if (picker === 'city') {
+      setItemCityId(id);
+    }
+    setPicker(null);
+  };
+
+  // ---- Shell -------------------------------------------------------------------
+
+  const primaryLabel = images.length === 0 ? t.spAddPhotos : editingProduct ? t.spSave : t.spPublish;
+  const showingPreview = !wide && previewOpen;
+
+  const header = (
+    <View
+      style={[
+        styles.topBar,
+        {
+          paddingTop: insets.top + space.xs,
+          paddingHorizontal: space.sm,
+          backgroundColor: colors.paper,
+          borderBottomColor: colors.line,
+        },
+      ]}
+    >
+      <IconButton icon="close" accessibilityLabel={t.uiClose} onPress={onClose} />
+      <Text variant="heading" numberOfLines={1} style={{ flex: 1, marginLeft: space.xs }}>
+        {editingProduct ? t.spTitleEdit : t.spTitleNew}
+      </Text>
+      {!wide ? (
+        <Button
+          label={showingPreview ? t.spBackToForm : t.spPreview}
+          icon={showingPreview ? 'edit' : 'eye'}
+          variant="quiet"
+          size="sm"
+          onPress={() => setPreviewOpen((v) => !v)}
+        />
+      ) : null}
+    </View>
+  );
+
+  const footer = (
+    <View
+      style={[
+        styles.footer,
+        {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.line,
+          paddingHorizontal: space.lg,
+          paddingTop: space.md,
+          paddingBottom: Math.max(insets.bottom, space.md),
+          gap: space.sm,
+        },
+      ]}
+    >
+      {submitError ? (
+        <Text variant="small" tone="danger">
+          {submitError}
+        </Text>
+      ) : null}
+      <Button
+        label={primaryLabel}
+        icon={images.length === 0 ? 'camera' : undefined}
+        variant="primary"
+        fullWidth
+        loading={isSubmitting || isUploading}
+        disabled={isSubmitting || isUploading}
+        onPress={handleSubmit}
+      />
+    </View>
+  );
+
+  const sheet = (
+    <Sheet visible={picker !== null} onClose={() => setPicker(null)} title={pickerTitle}>
+      <ScrollView style={{ maxHeight: 420 }}>
+        {pickerOptions.map((o) => (
+          <ListRow
+            key={o.id}
+            title={o.name}
+            onPress={() => choose(o.id)}
+            trailing={o.id === pickerSelected ? <Icon name="check" size={20} color={colors.ink} /> : undefined}
+          />
+        ))}
+      </ScrollView>
+    </Sheet>
+  );
+
+  if (wide) {
+    return (
+      <Modal visible={visible} animationType="fade" transparent={false} onRequestClose={onClose}>
+        <View style={[styles.flex, { backgroundColor: colors.paper }]}>
+          {header}
+          <View style={[styles.flex, styles.wideBody, { gap: space.xxxl, paddingHorizontal: space.lg }]}>
+            <View style={[styles.flex, { maxWidth: 560 }]}>
+              <ScrollView
+                style={styles.flex}
+                contentContainerStyle={{ paddingVertical: space.xl }}
+                keyboardShouldPersistTaps="handled"
+              >
+                {renderForm()}
+              </ScrollView>
+              {footer}
+            </View>
+            <View style={{ width: 280, paddingTop: space.xl }}>{renderPreview()}</View>
+          </View>
+          {sheet}
+        </View>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
+      <WebModalFrame>
+        <View style={[styles.flex, { backgroundColor: colors.paper }]}>
+          {header}
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {showingPreview ? <View style={{ alignItems: 'center' }}>{renderPreview()}</View> : renderForm()}
+          </ScrollView>
+          {footer}
+          {sheet}
+        </View>
       </WebModalFrame>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: THEME.colors.canvasBg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.colors.borderSubtle,
-  },
-  closeBtn: {
-    padding: 6,
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-  },
-  postButton: {
-    backgroundColor: THEME.colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: THEME.borderRadius.pill,
-  },
-  postButtonText: {
-    color: '#FFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  body: {
-    flex: 1,
-  },
-  section: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    marginTop: 10,
-    ...THEME.shadows.card,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: THEME.colors.textPrimary,
-    marginBottom: 12,
-  },
-  typeSwitcher: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  typeBtn: {
-    flex: 1,
-    borderWidth: 1.5,
-    borderColor: THEME.colors.borderSubtle,
-    borderRadius: THEME.borderRadius.md,
-    padding: 14,
-    alignItems: 'center',
-    backgroundColor: '#FAFAFA',
-  },
-  typeBtnActive: {
-    borderColor: THEME.colors.primary,
-    backgroundColor: THEME.colors.primaryTint,
-  },
-  typeBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: THEME.colors.textPrimary,
-    marginTop: 6,
-  },
-  typeBtnTextActive: {
-    color: THEME.colors.primary,
-  },
-  typeBtnSub: {
-    fontSize: 11,
-    color: THEME.colors.textSecondary,
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: THEME.colors.textSecondary,
-    marginTop: 12,
-    marginBottom: 6,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: THEME.colors.borderMedium,
-    borderRadius: THEME.borderRadius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: THEME.colors.textPrimary,
-    backgroundColor: '#FFF',
-  },
-  textArea: {
-    height: 80,
-    textAlignVertical: 'top',
-  },
-  catRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  catChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: THEME.borderRadius.pill,
-    borderWidth: 1,
-    borderColor: THEME.colors.borderMedium,
-    backgroundColor: '#FFF',
-  },
-  catChipActive: {
-    borderColor: THEME.colors.primary,
-    backgroundColor: THEME.colors.primaryTint,
-  },
-  catChipText: {
-    fontSize: 12,
-    color: THEME.colors.textSecondary,
-    fontWeight: '600',
-  },
-  catChipTextActive: {
-    color: THEME.colors.primary,
-    fontWeight: '700',
-  },
-  priceRow: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
-  },
-  priceInput: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  pricingTypeGroup: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  pricingTypeChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    borderRadius: THEME.borderRadius.sm,
-    backgroundColor: THEME.colors.canvasBg,
-  },
-  pricingTypeChipActive: {
-    backgroundColor: THEME.colors.primary,
-  },
-  pricingTypeChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: THEME.colors.textSecondary,
-  },
-  pricingTypeChipTextActive: {
-    color: '#FFF',
-    fontWeight: '700',
-  },
-  conditionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  conditionChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: THEME.borderRadius.xs,
-    backgroundColor: THEME.colors.canvasBg,
-  },
-  conditionChipActive: {
-    backgroundColor: THEME.colors.primaryTint,
-    borderWidth: 1,
-    borderColor: THEME.colors.primary,
-  },
-  conditionText: {
-    fontSize: 11,
-    color: THEME.colors.textSecondary,
-    fontWeight: '600',
-  },
-  conditionTextActive: {
-    color: THEME.colors.primary,
-    fontWeight: '700',
-  },
-  locationSelectorRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  locationChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: THEME.borderRadius.sm,
-    backgroundColor: THEME.colors.canvasBg,
-  },
-  locationChipActive: {
-    backgroundColor: THEME.colors.primaryTint,
-    borderWidth: 1,
-    borderColor: THEME.colors.primary,
-  },
-  locationChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: THEME.colors.textSecondary,
-  },
-  locationChipTextActive: {
-    color: THEME.colors.primary,
-    fontWeight: '700',
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderBottomWidth: 0.5,
-    borderBottomColor: THEME.colors.borderSubtle,
-  },
-  switchTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: THEME.colors.textPrimary,
-  },
-  switchSub: {
-    fontSize: 11,
-    color: THEME.colors.textSecondary,
-  },
-  customReachBox: {
-    backgroundColor: '#FAFAFA',
-    padding: 10,
-    borderRadius: THEME.borderRadius.sm,
-    marginVertical: 10,
-  },
-  customReachTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: THEME.colors.textPrimary,
-    marginBottom: 6,
-  },
-  onlineInfoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.colors.primaryTint,
-    padding: 14,
-    borderRadius: THEME.borderRadius.md,
-  },
-  onlineInfoTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: THEME.colors.primary,
-  },
-  onlineInfoText: {
-    fontSize: 12,
-    color: THEME.colors.textSecondary,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  photoList: {
-    flexDirection: 'row',
-    marginVertical: 8,
-  },
-  addPhotoBox: {
-    width: 76,
-    height: 76,
-    borderRadius: THEME.borderRadius.sm,
+  flex: { flex: 1 },
+  topBar: { flexDirection: 'row', alignItems: 'center', minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth },
+  dropZone: {
+    width: '100%',
+    aspectRatio: 4 / 3,
+    maxHeight: 320,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: THEME.colors.primary,
-    backgroundColor: THEME.colors.primaryTint,
-    justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 10,
+    justifyContent: 'center',
   },
-  addPhotoText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: THEME.colors.primary,
-    marginTop: 2,
-  },
-  uploadedPhotoBox: {
-    width: 76,
-    height: 76,
-    borderRadius: THEME.borderRadius.sm,
-    marginRight: 10,
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  uploadedPhoto: {
-    width: '100%',
-    height: '100%',
-  },
-  mainCoverTag: {
+  cover: { width: '100%', aspectRatio: 4 / 3, maxHeight: 360, overflow: 'hidden' },
+  coverTag: { position: 'absolute', paddingHorizontal: 10, paddingVertical: 4 },
+  thumbWrap: { paddingTop: 6, paddingRight: 6 },
+  thumb: { width: 72, height: 72, overflow: 'hidden', borderWidth: 2 },
+  thumbRemove: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
+    top: 0,
     right: 0,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingVertical: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
-  },
-  mainCoverText: {
-    color: '#FFF',
-    fontSize: 8,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  deletePhotoBtn: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: THEME.colors.alertRed,
     justifyContent: 'center',
-    alignItems: 'center',
   },
+  addTile: { marginTop: 6, borderStyle: 'dashed', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  noteRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  wideBody: { flexDirection: 'row', width: '100%', maxWidth: 920, alignSelf: 'center' },
 });
-
